@@ -26,11 +26,13 @@ RUN apt-get update \
 WORKDIR /tmp
 # Официальный source-tarball содержит bundled thirdparty-зависимости.
 # 1.23.2 — та же версия, что проверена на Windows 7 (см. WINDOWS7.md).
+# XCFLAGS="-DNO_CJK -DTOFU": в MuPDF по умолчанию вшито ~33 МБ CJK/Noto-шрифтов.
+# Нам они не нужны (поля заполняются через /V + /DA), без них образ заметно меньше.
 RUN wget -q https://mupdf.com/downloads/archive/mupdf-1.23.2-source.tar.gz \
     && tar xzf mupdf-1.23.2-source.tar.gz \
     && cd mupdf-1.23.2-source \
-    && make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_SYSTEM_ZLIB=yes libs \
-    && make build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_SYSTEM_ZLIB=yes \
+    && make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no \
+            USE_SYSTEM_ZLIB=yes USE_TESSERACT=no XCFLAGS="-DNO_CJK -DTOFU" \
             prefix=/usr/local install-libs
 
 # ---------- Этап 2: сборка программ ----------
@@ -53,12 +55,12 @@ COPY ttn_add_field.c ttn_pdf.c ttn_pdf.h ttn_config.c ttn_config.h \
 RUN cc -std=c11 -Wall -Wextra -O2 -I/usr/local/include \
        -o ttn_add_field ttn_add_field.c ttn_pdf.c ttn_config.c ttn_compat.c \
        -L/usr/local/lib -lmupdf -lmupdf-third \
-       -static -lm -lpthread -ldl -lz -lcrypto \
+       -static -s -Wl,--gc-sections -lm -lpthread -ldl -lz -lcrypto \
     && cc -std=c11 -Wall -Wextra -O2 -I/usr/local/include \
        -o ttn_web ttn_web.c ttn_http.c ttn_multipart.c ttn_pdf.c ttn_config.c ttn_compat.c \
        -L/usr/local/lib -lmupdf -lmupdf-third \
-       -static -lm -lpthread -ldl -lz -lcrypto \
-    && test -x ttn_add_field && test -x ttn_web
+       -static -s -Wl,--gc-sections -lm -lpthread -ldl -lz -lcrypto \
+    && test -x ttn_add_field && test -x ttn_web && ls -lh ttn_add_field ttn_web
 
 # ---------- Этап 3: runtime ----------
 FROM debian:bookworm-slim

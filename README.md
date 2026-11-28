@@ -24,7 +24,7 @@ Node и прочих рантаймов.
 
 | Платформа | Файл |
 |-----------|------|
-| Windows 7/10/11 x64 | `ttn-web-<ver>-windows-x64.zip` → `start-ttn-web.bat` |
+| Windows 7/10/11 x64 | `ttn-web-<ver>-windows-x64.zip` (~9 МБ) → `start-ttn-web.bat` |
 | Linux x86_64 | `ttn-web-<ver>-linux-x86_64.tar.gz` (MuPDF внутри) |
 | macOS 11+ (Intel/Apple Silicon) | `ttn-web-<ver>-macos-<arch>.tar.gz` (MuPDF внутри) |
 | Docker | `ghcr.io/sergeikabak/ttn-web:latest` |
@@ -50,6 +50,21 @@ docker run --rm -p 8080:8080 --entrypoint ttn_web \
 - Работа с PDF **в памяти** на стороне сервера: файлы не сохраняются на диск.
 - Веб-сервер без внешних зависимостей: Winsock 2 / BSD sockets, потоки
   Win32 / pthread, свой HTTP/1.1-парсер и разбор `multipart/form-data`.
+
+## Размер бинарников
+
+MuPDF статически линкуется, и по умолчанию он весит ~40 МБ: внутри ~33 МБ
+CJK/Noto-шрифтов, которые нужны для отрисовки документов. Сервер ничего не
+рендерит (значения идут в `/V`, вид строит просмотрщик), поэтому MuPDF
+собирается с `XCFLAGS="-DNO_CJK -DTOFU"` — остаются только Base14-шрифты:
+
+| | полный MuPDF | `-DNO_CJK -DTOFU` |
+|---|---|---|
+| `ttn_web` / `ttn_add_field` | ~40 МБ | **~4,5 МБ** |
+
+Так собираются релизы, Docker-образ и CI. Если собираете MuPDF сами —
+используйте эти флаги (см. [WINDOWS7.md](WINDOWS7.md#3-сборка-mupdf-для-windows-7))
+или возьмите системный пакет MuPDF (сборка будет работать, но весить больше).
 
 ## Структура
 

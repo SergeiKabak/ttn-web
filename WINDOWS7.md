@@ -118,9 +118,18 @@ API Windows 8+. `-static -static-libgcc` убирает зависимость �
 wget https://mupdf.com/downloads/archive/mupdf-1.23.2-source.tar.gz
 tar xzf mupdf-1.23.2-source.tar.gz
 cd mupdf-1.23.2-source
-make -j4 build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no libs
-make build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no prefix=/c/mupdf-win install-libs
+# XCFLAGS: без CJK/Noto-шрифтов (в них ~33 МБ, нам они не нужны)
+make -j4 build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no \
+     USE_TESSERACT=no XCFLAGS="-DNO_CJK -DTOFU" \
+     prefix=/c/mupdf-win install-libs
 ```
+
+> **Почему XCFLAGS.** MuPDF по умолчанию вшивает в библиотеку Source Han Serif
+> (23 МБ), DroidSansFallback (8 МБ) и набор Noto — это нужно для отрисовки
+> документов на любых языках. Наш сервер ничего не рендерит: значения пишутся
+> в `/V`, а внешний вид строит просмотрщик по `NeedAppearances`. Поэтому
+> `-DNO_CJK -DTOFU` (оставить только Base14) уменьшает `ttn_web.exe`
+> с ~40 МБ до **~4,5 МБ** без потери функциональности.
 
 Получится `/c/mupdf-win/include/mupdf/...` и `/c/mupdf-win/lib/libmupdf.a`
 (в некоторых версиях ещё `libmupdf-third.a` — `build-win7.sh` подключит его сам).

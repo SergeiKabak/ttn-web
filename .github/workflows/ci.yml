@@ -27,6 +27,9 @@ permissions:
 env:
   MUPDF_VERSION: "1.23.2"
   MUPDF_URL: "https://mupdf.com/downloads/archive"
+  # MuPDF по умолчанию вшивает ~33 МБ CJK/Noto-шрифтов. Для заполнения полей
+  # (/V + /DA) они не нужны: оставляем только Base14 -> exe ~4.5 МБ.
+  MUPDF_XCFLAGS: "-DNO_CJK -DTOFU"
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -38,6 +41,7 @@ jobs:
       MUPDF_LIB: ${{ github.workspace }}/.deps/mupdf/lib
       MUPDF_LIBS: "-lmupdf -lmupdf-third"
       SYS_LIBS: "-lm -lpthread -ldl"
+      EXTRA_LIBS: "-Wl,--gc-sections"
     steps:
       - uses: actions/checkout@v7
 
@@ -65,6 +69,7 @@ jobs:
           # попасть в тот же вызов — иначе второй make пересоберёт bundled zlib.
           make -j"$(nproc)" build=release \
                HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
+               XCFLAGS="$MUPDF_XCFLAGS" \
                prefix="$MUPDF_INC/.." install-libs
           test -f "$MUPDF_LIB/libmupdf.a"
           test -f "$MUPDF_LIB/libmupdf-third.a"
@@ -78,6 +83,16 @@ jobs:
 
       - name: Интеграционные тесты HTTP-сервера
         run: make test-web
+
+      - name: Размер бинарников
+        run: |
+          ls -lh ttn_web ttn_add_field
+          size=$(wc -c < ttn_web)
+          if [ "$size" -gt 12000000 ]; then
+            echo "❌ ttn_web слишком большой ($((size / 1048576)) МБ) — MuPDF собран без -DNO_CJK -DTOFU?"
+            exit 1
+          fi
+          echo "✅ ttn_web: $((size / 1048576)) МБ"
 
       - name: Никаких предупреждений компилятора
         run: |
@@ -161,6 +176,7 @@ jobs:
           cd "mupdf-$MUPDF_VERSION-source"
           make -j"$(nproc)" OS=mingw64-cross build=release \
                HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
+               XCFLAGS="$MUPDF_XCFLAGS" \
                prefix="$PREFIX" install-libs
           test -f "$PREFIX/lib/libmupdf.a"
           test -f "$PREFIX/lib/libmupdf-third.a"
@@ -201,6 +217,16 @@ jobs:
           done
           echo "✅ импорты совместимы с Windows 7:"
           grep "DLL Name" /tmp/imports.txt | sort -u
+
+      - name: Размер exe
+        run: |
+          ls -lh build-win/*.exe
+          size=$(wc -c < build-win/ttn_web.exe)
+          if [ "$size" -gt 12000000 ]; then
+            echo "❌ ttn_web.exe слишком большой ($((size / 1048576)) МБ)"
+            exit 1
+          fi
+          echo "✅ ttn_web.exe: $((size / 1048576)) МБ"
 
       - name: Артефакт (zip для Windows)
         run: |

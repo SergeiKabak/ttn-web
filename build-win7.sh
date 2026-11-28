@@ -13,6 +13,11 @@
 #   MUPDF_SHARED — 1, если MuPDF собран как DLL (тогда рядом кладём libmupdf.dll)
 #   EXTRA_LDLIBS — дополнительные библиотеки (например "-lz" при USE_SYSTEM_ZLIB)
 #
+# Про размер: MuPDF по умолчанию вшивает ~33 МБ CJK-шрифтов (Source Han Serif,
+# DroidSansFallback) и Noto-набор. Нам они не нужны — поля заполняются строками
+# /V, а не рендерингом. Соберите MuPDF с XCFLAGS="-DNO_CJK -DTOFU" (см.
+# WINDOWS7.md), и exe будет ~4.5 МБ вместо ~40 МБ.
+#
 # Пример:
 #   MUPDF_DIR=$HOME/mupdf-1.23.2-win64 CROSS=x86_64-w64-mingw32- sh build-win7.sh
 #
@@ -82,8 +87,11 @@ DEFS="-D_WIN32_WINNT=0x0601 -D__USE_MINGW_ANSI_STDIO=1"
 CFLAGS="-std=c11 -Wall -Wextra -O2 -I. -I\"$MUPDF_DIR/include\" $DEFS"
 LDFLAGS="-L\"$MUPDF_LIB_DIR\" $MUPDF_LINK -lws2_32 -lm $EXTRA_LDLIBS"
 
-STATIC_FLAGS="-static -static-libgcc"
-[ "$MUPDF_SHARED" = "1" ] && STATIC_FLAGS="-static-libgcc"
+# -static: без libgcc_s/libwinpthread (их нет на чистой Windows 7);
+# -s: удалить символы; --gc-sections: выбросить неиспользуемые объекты MuPDF.
+STATIC_FLAGS="-static -static-libgcc -s"
+[ "$MUPDF_SHARED" = "1" ] && STATIC_FLAGS="-static-libgcc -s"
+GC_FLAGS="-Wl,--gc-sections"
 
 echo "build-win7: архитектура $ARCH, компилятор $CC"
 echo "build-win7: MuPDF $MUPDF_DIR"
@@ -92,12 +100,12 @@ sh tools/embed_html.sh web/index.html ttn_web_html.h >/dev/null || \
     die "не удалось сгенерировать ttn_web_html.h"
 
 # shellcheck disable=SC2086
-eval "$CC" $CFLAGS $STATIC_FLAGS -s -o "$OUT_DIR/ttn_web.exe" \
+eval "$CC" $CFLAGS $STATIC_FLAGS -o "$OUT_DIR/ttn_web.exe" \
     ttn_web.c ttn_http.c ttn_multipart.c ttn_pdf.c ttn_config.c ttn_compat.c \
     $LDFLAGS || die "сборка ttn_web.exe не удалась"
 
 # shellcheck disable=SC2086
-eval "$CC" $CFLAGS $STATIC_FLAGS -s -o "$OUT_DIR/ttn_add_field.exe" \
+eval "$CC" $CFLAGS $STATIC_FLAGS -o "$OUT_DIR/ttn_add_field.exe" \
     ttn_add_field.c ttn_pdf.c ttn_config.c ttn_compat.c \
     $LDFLAGS || die "сборка ttn_add_field.exe не удалась"
 
@@ -189,6 +197,14 @@ echo ""
 echo "Готово:"
 ls -l "$OUT_DIR"/ttn_web.exe "$OUT_DIR"/ttn_add_field.exe 2>/dev/null | \
     awk '{printf "  %-40s %s байт\n", $NF, $5}'
+WEB_SIZE=$(wc -c < "$OUT_DIR/ttn_web.exe" | tr -d ' ')
+if [ "$WEB_SIZE" -gt 12000000 ]; then
+    echo ""
+    echo "  [!] ttn_web.exe весит $((WEB_SIZE / 1048576)) МБ: похоже, MuPDF собран"
+    echo "      с полным набором шрифтов. Пересоберите MuPDF с"
+    echo "      XCFLAGS=\"-DNO_CJK -DTOFU\" — будет ~4.5 МБ (см. WINDOWS7.md)."
+fi
+
 echo ""
 echo "Запуск на Windows 7:"
 echo "  1) скопируйте каталог $OUT_DIR на машину;"

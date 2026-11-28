@@ -31,6 +31,9 @@ permissions:
 env:
   MUPDF_VERSION: "1.23.2"
   MUPDF_URL: "https://mupdf.com/downloads/archive"
+  # Оставляем в MuPDF только Base14-шрифты: без CJK/Noto (~33 МБ) бинарник
+  # получается ~4.5 МБ вместо ~40 МБ. Для /V + /DA шрифты не нужны.
+  MUPDF_XCFLAGS: "-DNO_CJK -DTOFU"
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -74,6 +77,7 @@ jobs:
           cd "mupdf-$MUPDF_VERSION-source"
           make -j"$(nproc)" OS=mingw64-cross build=release \
                HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
+               XCFLAGS="$MUPDF_XCFLAGS" \
                prefix="$PREFIX" install-libs
           test -f "$PREFIX/lib/libmupdf.a"
           test -f "$PREFIX/lib/libmupdf-third.a"
@@ -136,6 +140,7 @@ jobs:
       MUPDF_LIB: ${{ github.workspace }}/.deps/mupdf/lib
       MUPDF_LIBS: "-lmupdf -lmupdf-third"
       SYS_LIBS: "-lm -lpthread -ldl"
+      EXTRA_LIBS: "-Wl,--gc-sections"
     steps:
       - uses: actions/checkout@v7
 
@@ -170,7 +175,8 @@ jobs:
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
           make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no \
-               USE_TESSERACT=no prefix="$MUPDF_INC/.." install-libs
+               USE_TESSERACT=no XCFLAGS="$MUPDF_XCFLAGS" \
+               prefix="$MUPDF_INC/.." install-libs
           test -f "$MUPDF_LIB/libmupdf.a"
           test -f "$MUPDF_LIB/libmupdf-third.a"
 
@@ -187,7 +193,9 @@ jobs:
           VER="${{ steps.v.outputs.version }}"
           NAME="ttn-web-$VER-linux-x86_64"
           mkdir -p "dist/$NAME"
+          strip --strip-unneeded ttn_web ttn_add_field
           cp ttn_web ttn_add_field settings.example.ini README.md LICENSE "dist/$NAME/"
+          ls -lh "dist/$NAME"
           cd dist
           tar czf "$NAME.tar.gz" "$NAME"
           rm -rf "$NAME"
@@ -206,6 +214,7 @@ jobs:
     env:
       # Чтобы архив запускался не только на последней macOS.
       MACOSX_DEPLOYMENT_TARGET: "11.0"
+      EXTRA_LIBS: "-Wl,-dead_strip"
     steps:
       - uses: actions/checkout@v7
 
@@ -240,7 +249,8 @@ jobs:
           # Один вызов make — флаги обязаны попасть и в install-libs (libs-зависимость).
           make -j"$(sysctl -n hw.ncpu)" build=release \
                HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
-               USE_SYSTEM_ZLIB=yes prefix="$PREFIX" install-libs
+               USE_SYSTEM_ZLIB=yes XCFLAGS="$MUPDF_XCFLAGS" \
+               prefix="$PREFIX" install-libs
           test -f "$PREFIX/lib/libmupdf.a"
           test -f "$PREFIX/lib/libmupdf-third.a"
           ls -l "$PREFIX/lib"
@@ -265,6 +275,7 @@ jobs:
           NAME="ttn-web-$VER-macos-$ARCH"
 
           mkdir -p "dist/$NAME"
+          strip -x ttn_web ttn_add_field
           cp ttn_web ttn_add_field settings.example.ini README.md LICENSE "dist/$NAME/"
 
           # Никаких внешних зависимостей: MuPDF слинкован статически.
