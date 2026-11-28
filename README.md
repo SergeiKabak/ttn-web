@@ -25,7 +25,7 @@ Node и прочих рантаймов.
 |-----------|------|
 | Windows 7/10/11 x64 | `ttn-web-<ver>-windows-x64.zip` → `start-ttn-web.bat` |
 | Linux x86_64 | `ttn-web-<ver>-linux-x86_64.tar.gz` (MuPDF внутри) |
-| macOS (Intel/Apple Silicon) | `ttn-web-<ver>-macos-<arch>.tar.gz` (`libmupdf.dylib` рядом) |
+| macOS 11+ (Intel/Apple Silicon) | `ttn-web-<ver>-macos-<arch>.tar.gz` (MuPDF внутри) |
 | Docker | `ghcr.io/sergeikabak/ttn-web:latest` |
 
 ```bash

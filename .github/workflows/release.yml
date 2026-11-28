@@ -3,7 +3,7 @@ name: Release
 # Собираем всё на тег vX.Y.Z и публикуем GitHub Release:
 #   ttn-web-<ver>-windows-x64.zip      — Win7 x64 (exe + bat + ini), CRT = msvcrt.dll
 #   ttn-web-<ver>-linux-x86_64.tar.gz  — MuPDF слинкован статически
-#   ttn-web-<ver>-macos-<arch>.tar.gz  — с libmupdf.dylib рядом
+#   ttn-web-<ver>-macos-<arch>.tar.gz  — статическая линковка (macOS 11+)
 #   SHA256SUMS.txt
 # Плюс образ в GHCR: ghcr.io/<owner>/ttn-web:<ver> и :latest
 #
@@ -196,8 +196,11 @@ jobs:
 
   # ---------------------------------------------------------------------------
   macos:
-    name: macOS (MuPDF из Homebrew)
+    name: macOS (статическая линковка MuPDF)
     runs-on: macos-latest
+    env:
+      # Чтобы архив запускался не только на последней macOS.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
     steps:
       - uses: actions/checkout@v7
 
@@ -212,54 +215,56 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
 
-      - name: MuPDF
+      - name: Кэш сборки MuPDF
+        id: mupdf-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.deps/mupdf
+          key: mupdf-${{ env.MUPDF_VERSION }}-macos-${{ runner.arch }}-${{ hashFiles('.github/workflows/release.yml') }}
+
+      - name: Сборка MuPDF (статически)
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
         run: |
-          brew install mupdf
-          PREFIX="$(brew --prefix mupdf)"
-          LIBS="-lmupdf"
-          if ls "$PREFIX/lib/libmupdf-third."* >/dev/null 2>&1; then
-            LIBS="-lmupdf -lmupdf-third"
-          fi
-          {
-            echo "MUPDF_INC=$PREFIX/include"
-            echo "MUPDF_LIB=$PREFIX/lib"
-            echo "MUPDF_LIBS=$LIBS"
-            echo "SYS_LIBS=-lm -lz"
-          } >> "$GITHUB_ENV"
+          set -e
+          PREFIX="$GITHUB_WORKSPACE/.deps/mupdf"
+          mkdir -p .deps
+          curl -sSL -o mupdf.tar.gz "$MUPDF_URL/mupdf-$MUPDF_VERSION-source.tar.gz"
+          tar xzf mupdf.tar.gz
+          cd "mupdf-$MUPDF_VERSION-source"
+          make -j"$(sysctl -n hw.ncpu)" build=release \
+               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no libs
+          make build=release prefix="$PREFIX" install-libs
+          ls -l "$PREFIX/lib"
 
       - name: Сборка и тесты
+        env:
+          MUPDF_INC: ${{ github.workspace }}/.deps/mupdf/include
+          MUPDF_LIB: ${{ github.workspace }}/.deps/mupdf/lib
+          MUPDF_LIBS: "-lmupdf -lmupdf-third"
+          SYS_LIBS: "-lm -lz"
         run: |
           set -e
           make VERSION="${{ steps.v.outputs.version }}"
           make test-core
           make test-web
 
-      - name: Упаковка (libmupdf.dylib рядом с бинарниками)
+      - name: Упаковка tar.gz
         run: |
           set -e
           VER="${{ steps.v.outputs.version }}"
           ARCH="${{ steps.v.outputs.arch }}"
           NAME="ttn-web-$VER-macos-$ARCH"
-          PREFIX="$(brew --prefix mupdf)"
 
           mkdir -p "dist/$NAME"
           cp ttn_web ttn_add_field settings.example.ini README.md LICENSE "dist/$NAME/"
-          cp "$PREFIX/lib/libmupdf.dylib" "dist/$NAME/"
 
-          # Зависимость от MuPDF -> @executable_path, чтобы архив работал
-          # на любой машине без Homebrew.
-          for bin in ttn_web ttn_add_field; do
-            dep="$(otool -L "dist/$NAME/$bin" | awk 'NR > 1 {print $1}' | grep mupdf | head -1)"
-            if [ -n "$dep" ]; then
-              install_name_tool -change "$dep" "@executable_path/libmupdf.dylib" "dist/$NAME/$bin"
-            fi
-            codesign --force --sign - "dist/$NAME/$bin" 2>/dev/null || true
-          done
-          install_name_tool -id "@executable_path/libmupdf.dylib" "dist/$NAME/libmupdf.dylib" || true
-          codesign --force --sign - "dist/$NAME/libmupdf.dylib" 2>/dev/null || true
-
-          echo "проверка зависимостей:"
+          # Никаких внешних зависимостей: MuPDF слинкован статически.
+          echo "зависимости ttn_web:"
           otool -L "dist/$NAME/ttn_web"
+          if otool -L "dist/$NAME/ttn_web" | grep -qiE "mupdf|homebrew|/opt/"; then
+            echo "❌ бинарник зависит от внешних библиотек"
+            exit 1
+          fi
           "dist/$NAME/ttn_web" --version
 
           cd dist
@@ -398,8 +403,8 @@ jobs:
             ./ttn_web --port 8080
             ```
 
-            `libmupdf.dylib` лежит рядом (зависимость переписана на
-            `@executable_path`), Homebrew не требуется.
+            MuPDF слинкован статически: ничего доустанавливать не нужно,
+            архив работает с macOS 11 и новее.
 
             ### Docker
 
