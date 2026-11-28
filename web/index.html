@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТТН — заполнение PDF</title>
+<style>
+    * { box-sizing: border-box; }
+    html, body {
+        margin: 0;
+        padding: 0;
+        background: #eef1f5;
+        color: #1d2733;
+        font: 15px/1.45 "Segoe UI", Tahoma, Arial, sans-serif;
+    }
+    .wrap {
+        max-width: 760px;
+        margin: 24px auto 40px;
+        padding: 24px 28px 20px;
+        background: #fff;
+        border: 1px solid #d5dce5;
+        border-radius: 6px;
+    }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    h2 { margin: 22px 0 10px; font-size: 15px; text-transform: uppercase;
+         letter-spacing: .04em; color: #5a6b80; }
+    .lead { margin: 0 0 4px; color: #4a5868; }
+    section { border-top: 1px solid #e6ebf1; }
+    .row { margin: 0 0 10px; }
+    .row label {
+        display: block;
+        margin-bottom: 3px;
+        font-size: 13px;
+        color: #4a5868;
+    }
+    input[type=text], input[type=file] {
+        width: 100%;
+        padding: 7px 9px;
+        font: inherit;
+        border: 1px solid #c3ccd8;
+        border-radius: 4px;
+        background: #fff;
+    }
+    input[type=text]:focus { border-color: #3d7fd6; outline: none; }
+    .hint { margin: 0 0 8px; font-size: 12.5px; color: #7a8899; }
+    .actions { margin: 22px 0 6px; }
+    button {
+        padding: 10px 22px;
+        font: inherit;
+        font-weight: 600;
+        color: #fff;
+        background: #2b6cb0;
+        border: 1px solid #24578c;
+        border-radius: 4px;
+        cursor: pointer;
+    }
+    button:hover { background: #2f79c6; }
+    button[disabled] { background: #8aa6c4; border-color: #8aa6c4; cursor: default; }
+    .status { margin-left: 10px; font-size: 13px; color: #2b6cb0; }
+    .foot { margin: 22px 0 0; font-size: 12px; color: #93a1b1; }
+    .err { padding: 12px 14px; margin: 0 0 16px; background: #fdecec;
+           border: 1px solid #f0b6b6; border-radius: 4px; color: #8c2b2b; }
+</style>
+</head>
+<body>
+<div class="wrap">
+    <h1>Заполнение ТТН</h1>
+    <p class="lead">Выберите PDF-файл ТТН, впишите значения и нажмите «Заполнить».
+        Сервер вернёт PDF с интерактивными полями формы.</p>
+
+    <form id="ttn" method="post" action="/process" enctype="multipart/form-data"
+          target="_blank" accept-charset="utf-8">
+        <section>
+            <h2>1. Документ</h2>
+            <p class="row">
+                <input type="file" name="file" id="file" accept="application/pdf,.pdf" required>
+            </p>
+            <p class="hint">Только PDF, до {{MAX_UPLOAD_MB}} МБ. Обработка идёт на сервере,
+                файл нигде не сохраняется.</p>
+        </section>
+
+        <section>
+            <h2>2. Значения полей</h2>
+            <p class="row">
+                <label for="car">Автомобиль</label>
+                <input type="text" id="car" name="car" maxlength="40" value="{{FIELD:car}}"
+                       placeholder="BMW X5 A123BC">
+            </p>
+            <p class="row">
+                <label for="driver">Водитель</label>
+                <input type="text" id="driver" name="driver" maxlength="40" value="{{FIELD:driver}}"
+                       placeholder="Иванов Иван Иванович">
+            </p>
+            <p class="row">
+                <label for="released_by">Отпуск разрешил</label>
+                <input type="text" id="released_by" name="released_by" maxlength="40"
+                       value="{{FIELD:released_by}}" placeholder="ИП Кабак Сергей Анатольевич">
+            </p>
+            <p class="row">
+                <label for="handed_by">Сдал грузоотправитель</label>
+                <input type="text" id="handed_by" name="handed_by" maxlength="40"
+                       value="{{FIELD:handed_by}}" placeholder="ИП Кабак Сергей Анатольевич">
+            </p>
+            <p class="row">
+                <label for="accepted_by">Товар к перевозке принял</label>
+                <input type="text" id="accepted_by" name="accepted_by" maxlength="40"
+                       value="{{FIELD:accepted_by}}" placeholder="">
+            </p>
+        </section>
+
+        <p class="actions">
+            <button type="submit" id="go">Заполнить и открыть PDF</button>
+            <span class="status" id="st"></span>
+        </p>
+    </form>
+
+    <p class="foot">ttn_web {{VERSION}} · работает без интернета, данные не покидают машину</p>
+</div>
+<script>
+    (function () {
+        var form = document.getElementById('ttn');
+        var button = document.getElementById('go');
+        var status = document.getElementById('st');
+        if (!form || !button) return;
+
+        form.onsubmit = function () {
+            if (button.disabled) {
+                return false;
+            }
+            status.innerHTML = 'Обработка… готовый PDF откроется в новом окне.';
+            button.disabled = true;
+            button.innerHTML = 'Обработка…';
+            window.setTimeout(function () {
+                button.disabled = false;
+                button.innerHTML = 'Заполнить и открыть PDF';
+                status.innerHTML = '';
+            }, 5000);
+            return true;
+        };
+    })();
+</script>
+</body>
+</html>

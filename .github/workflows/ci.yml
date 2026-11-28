@@ -1,0 +1,273 @@
+name: CI
+
+# Что проверяем на каждый push и PR:
+#   1. Linux:   сборка с MuPDF 1.23.2 (та же версия, что в Dockerfile) + тесты
+#               ядра + 30 интеграционных проверок HTTP-сервера;
+#   2. macOS:   сборка с MuPDF из Homebrew (проверяем совместимость с более
+#               новым API MuPDF) + те же тесты;
+#   3. Windows: кросс-сборка ttn_web.exe (MinGW-w64, CRT = msvcrt.dll) с MuPDF
+#               1.23.2 и проверка импортов — бинарник обязан запускаться на Win7;
+#   4. Wine:    HTTP-слой на Windows ABI (Winsock, потоки, select, multipart);
+#   5. Docker:  образ собирается, контейнер отвечает и возвращает PDF.
+
+on:
+  push:
+    paths-ignore:
+      - "**/*.md"
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  MUPDF_VERSION: "1.23.2"
+  MUPDF_URL: "https://mupdf.com/downloads/archive"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  linux:
+    name: Linux (MuPDF ${{ env.MUPDF_VERSION }} из исходников)
+    runs-on: ubuntu-latest
+    env:
+      MUPDF_INC: ${{ github.workspace }}/.deps/mupdf/include
+      MUPDF_LIB: ${{ github.workspace }}/.deps/mupdf/lib
+      MUPDF_LIBS: "-lmupdf -lmupdf-third"
+      SYS_LIBS: "-lm -lpthread -ldl"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Зависимости
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential curl libssl-dev zlib1g-dev >/dev/null
+
+      - name: Кэш сборки MuPDF
+        id: mupdf-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.deps/mupdf
+          key: mupdf-${{ env.MUPDF_VERSION }}-linux-${{ hashFiles('.github/workflows/ci.yml') }}
+
+      - name: Сборка MuPDF
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          mkdir -p .deps
+          curl -sSL -o mupdf.tar.gz "$MUPDF_URL/mupdf-$MUPDF_VERSION-source.tar.gz"
+          tar xzf mupdf.tar.gz
+          cd "mupdf-$MUPDF_VERSION-source"
+          make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no libs
+          make build=release prefix="$MUPDF_INC/.." install-libs
+          ls -l "$MUPDF_LIB"
+
+      - name: Сборка
+        run: make
+
+      - name: Тесты ядра (PDF в памяти, проверка через MuPDF)
+        run: make test-core
+
+      - name: Интеграционные тесты HTTP-сервера
+        run: make test-web
+
+      - name: Никаких предупреждений компилятора
+        run: |
+          set -e
+          out=$(make -B all 2>&1)
+          if echo "$out" | grep -E "warning:"; then
+            echo "❌ компилятор предупреждает:"
+            echo "$out" | grep -E "warning:"
+            exit 1
+          fi
+          echo "✅ 0 предупреждений"
+
+      - name: Артефакты
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-binaries
+          path: |
+            ttn_web
+            ttn_add_field
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  macos:
+    name: macOS (MuPDF из Homebrew)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: MuPDF
+        run: |
+          brew install mupdf
+          PREFIX="$(brew --prefix mupdf)"
+          LIBS="-lmupdf"
+          if ls "$PREFIX/lib/libmupdf-third."* >/dev/null 2>&1; then
+            LIBS="-lmupdf -lmupdf-third"
+          fi
+          {
+            echo "MUPDF_INC=$PREFIX/include"
+            echo "MUPDF_LIB=$PREFIX/lib"
+            echo "MUPDF_LIBS=$LIBS"
+            echo "SYS_LIBS=-lm -lz"
+          } >> "$GITHUB_ENV"
+          echo "MuPDF: $PREFIX, libs=$LIBS"
+
+      - name: Сборка
+        run: make
+
+      - name: Тесты ядра
+        run: make test-core
+
+      - name: Интеграционные тесты HTTP-сервера
+        run: make test-web
+
+  # ---------------------------------------------------------------------------
+  windows:
+    name: Windows 7 x64 (кросс-сборка MinGW-w64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Зависимости
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 make curl zip >/dev/null
+
+      - name: Кэш сборки MuPDF для MinGW
+        id: mupdf-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.deps/mupdf-win64
+          key: mupdf-${{ env.MUPDF_VERSION }}-mingw64-${{ hashFiles('.github/workflows/ci.yml') }}
+
+      - name: Сборка MuPDF под Windows
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          PREFIX="$GITHUB_WORKSPACE/.deps/mupdf-win64"
+          mkdir -p .deps
+          curl -sSL -o mupdf.tar.gz "$MUPDF_URL/mupdf-$MUPDF_VERSION-source.tar.gz"
+          tar xzf mupdf.tar.gz
+          cd "mupdf-$MUPDF_VERSION-source"
+          make -j"$(nproc)" OS=mingw64-cross build=release \
+               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no libs
+          make OS=mingw64-cross build=release prefix="$PREFIX" install-libs
+          ls -l "$PREFIX/lib"
+
+      - name: Сборка ttn_web.exe / ttn_add_field.exe
+        env:
+          MUPDF_DIR: ${{ github.workspace }}/.deps/mupdf-win64
+          CROSS: x86_64-w64-mingw32-
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            VERSION="${GITHUB_REF_NAME#v}" sh build-win7.sh
+          else
+            sh build-win7.sh
+          fi
+
+      - name: Проверка совместимости с Windows 7
+        run: |
+          set -e
+          exe=build-win/ttn_web.exe
+          x86_64-w64-mingw32-objdump -p "$exe" > /tmp/imports.txt
+
+          if grep -qi "api-ms-win-crt" /tmp/imports.txt; then
+            echo "❌ exe тянет UCRT — на чистой Windows 7 SP1 не запустится"
+            grep "DLL Name" /tmp/imports.txt | sort -u
+            exit 1
+          fi
+          if grep -qi "libwinpthread" /tmp/imports.txt; then
+            echo "❌ exe тянет libwinpthread-1.dll — нужен -static"
+            exit 1
+          fi
+          for api in GetSystemTimePreciseAsFileTime SetThreadDescription WaitOnAddress \
+                     WakeByAddressAll CreateFile2 GetOverlappedResultEx PrefetchVirtualMemory; do
+            if grep -q " $api\$" /tmp/imports.txt; then
+              echo "❌ найден API новее Windows 7: $api"
+              exit 1
+            fi
+          done
+          echo "✅ импорты совместимы с Windows 7:"
+          grep "DLL Name" /tmp/imports.txt | sort -u
+
+      - name: Артефакт (zip для Windows)
+        run: |
+          set -e
+          mkdir -p dist/ttn-web-windows-x64
+          cp build-win/* dist/ttn-web-windows-x64/
+          cd dist
+          zip -9 -r ../ttn-web-windows-ci.zip ttn-web-windows-x64
+          cd ..
+          ls -lh ttn-web-windows-ci.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-binaries
+          path: ttn-web-windows-ci.zip
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  windows-wine:
+    name: Windows ABI под Wine (HTTP-слой)
+    runs-on: ubuntu-latest
+    env:
+      WINEDEBUG: "-all"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Зависимости
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 curl >/dev/null
+          sudo apt-get install -y -qq wine64 >/dev/null || sudo apt-get install -y -qq wine >/dev/null
+          if ! command -v wine >/dev/null 2>&1 && command -v wine64 >/dev/null 2>&1; then
+            sudo ln -sf "$(command -v wine64)" /usr/local/bin/wine
+          fi
+          wine --version
+
+      - name: Компиляция под Windows + дымовой тест HTTP под Wine
+        run: sh tests/test_mingw.sh
+
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Docker-образ
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Сборка образа
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: ttn-web:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Дымовой тест контейнера
+        run: |
+          set -e
+          docker run --rm --entrypoint ttn_web ttn-web:ci --version
+          docker run -d --name ttn-ci -p 18080:8080 --entrypoint ttn_web \
+            ttn-web:ci --port 8080 --host 0.0.0.0 --config /app/settings.example.ini
+          for i in $(seq 1 60); do
+            curl -fsS -m 1 http://127.0.0.1:18080/healthz >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+          echo "healthz: $(curl -fsS http://127.0.0.1:18080/healthz)"
+          curl -fsS -o /tmp/out.pdf \
+            -F "file=@tests/fixtures/ttn.pdf" -F "car=DOCKER TEST" \
+            http://127.0.0.1:18080/process
+          head -c 4 /tmp/out.pdf | grep -q "%PDF"
+          echo "✅ контейнер вернул PDF ($(wc -c < /tmp/out.pdf) байт)"
+          docker logs ttn-ci | tail -5
+          docker rm -f ttn-ci

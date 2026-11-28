@@ -1,0 +1,17 @@
+ttn_add_field
+ttn_web
+ttn_web.exe
+ttn_add_field.exe
+test_core
+pdfinfo
+*.o
+*.obj
+*.pdf
+*.log
+.DS_Store
+target/
+build-win/
+
+# Тестовый PDF-фикстура нужна в репозитории
+!tests/fixtures/
+!tests/fixtures/*.pdf

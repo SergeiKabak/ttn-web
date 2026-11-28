@@ -1,0 +1,8 @@
+ttn_add_field
+*.pdf
+*.o
+.DS_Store
+target/
+__pycache__/
+*.pyc
+*.venv

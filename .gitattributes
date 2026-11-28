@@ -1,0 +1,9 @@
+*.c linguist-language=C
+*.h linguist-language=C
+*.ini linguist-language=Ini
+*.md linguist-language=Markdown
+*.dockerignore linguist-language=Docker
+Dockerfile linguist-language=Dockerfile
+Makefile linguist-language=Makefile
+*.sh text eol=lf
+*.bat text eol=crlf

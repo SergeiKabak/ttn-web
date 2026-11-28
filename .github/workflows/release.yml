@@ -1,0 +1,415 @@
+name: Release
+
+# Собираем всё на тег vX.Y.Z и публикуем GitHub Release:
+#   ttn-web-<ver>-windows-x64.zip      — Win7 x64 (exe + bat + ini), CRT = msvcrt.dll
+#   ttn-web-<ver>-linux-x86_64.tar.gz  — MuPDF слинкован статически
+#   ttn-web-<ver>-macos-<arch>.tar.gz  — с libmupdf.dylib рядом
+#   SHA256SUMS.txt
+# Плюс образ в GHCR: ghcr.io/<owner>/ttn-web:<ver> и :latest
+#
+#   git tag v1.0.0 && git push origin v1.0.0
+#
+# Ручной прогон (workflow_dispatch) только собирает артефакты, ничего не публикует.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Версия без префикса v (например 1.0.0)"
+        type: string
+        default: "0.0.0-dev"
+      dry_run:
+        description: "Собрать, но не публиковать релиз и образ"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  MUPDF_VERSION: "1.23.2"
+  MUPDF_URL: "https://mupdf.com/downloads/archive"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  windows:
+    name: Windows x64 (Win7-совместимый zip)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Версия
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "версия: $VERSION"
+
+      - name: Зависимости
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 make curl zip >/dev/null
+
+      - name: Кэш сборки MuPDF для MinGW
+        id: mupdf-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.deps/mupdf-win64
+          key: mupdf-${{ env.MUPDF_VERSION }}-mingw64-${{ hashFiles('.github/workflows/release.yml') }}
+
+      - name: Сборка MuPDF под Windows (msvcrt)
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          PREFIX="$GITHUB_WORKSPACE/.deps/mupdf-win64"
+          mkdir -p .deps
+          curl -sSL -o mupdf.tar.gz "$MUPDF_URL/mupdf-$MUPDF_VERSION-source.tar.gz"
+          tar xzf mupdf.tar.gz
+          cd "mupdf-$MUPDF_VERSION-source"
+          make -j"$(nproc)" OS=mingw64-cross build=release \
+               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no libs
+          make OS=mingw64-cross build=release prefix="$PREFIX" install-libs
+
+      - name: Сборка exe
+        env:
+          MUPDF_DIR: ${{ github.workspace }}/.deps/mupdf-win64
+          CROSS: x86_64-w64-mingw32-
+        run: VERSION="${{ steps.v.outputs.version }}" sh build-win7.sh
+
+      - name: Проверка совместимости с Windows 7
+        run: |
+          set -e
+          x86_64-w64-mingw32-objdump -p build-win/ttn_web.exe > /tmp/imports.txt
+          ! grep -qi "api-ms-win-crt" /tmp/imports.txt
+          ! grep -qi "libwinpthread" /tmp/imports.txt
+          for api in GetSystemTimePreciseAsFileTime SetThreadDescription WaitOnAddress \
+                     WakeByAddressAll CreateFile2 GetOverlappedResultEx PrefetchVirtualMemory; do
+            ! grep -q " $api\$" /tmp/imports.txt
+          done
+          echo "✅ импорты совместимы с Windows 7"
+          grep "DLL Name" /tmp/imports.txt | sort -u
+
+      - name: Упаковка zip
+        run: |
+          set -e
+          VER="${{ steps.v.outputs.version }}"
+          NAME="ttn-web-$VER-windows-x64"
+          mkdir -p "dist/$NAME"
+          cp build-win/* "dist/$NAME/"
+          cp WINDOWS7.md README.md LICENSE "dist/$NAME/"
+          cd dist
+          zip -9 -r "$NAME.zip" "$NAME"
+          rm -rf "$NAME"
+          ls -lh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  linux:
+    name: Linux x86_64 (статическая линковка)
+    runs-on: ubuntu-latest
+    env:
+      MUPDF_INC: ${{ github.workspace }}/.deps/mupdf/include
+      MUPDF_LIB: ${{ github.workspace }}/.deps/mupdf/lib
+      MUPDF_LIBS: "-lmupdf -lmupdf-third"
+      SYS_LIBS: "-lm -lpthread -ldl"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Версия
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Зависимости
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential curl libssl-dev zlib1g-dev >/dev/null
+
+      - name: Кэш сборки MuPDF
+        id: mupdf-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ github.workspace }}/.deps/mupdf
+          key: mupdf-${{ env.MUPDF_VERSION }}-linux-${{ hashFiles('.github/workflows/release.yml') }}
+
+      - name: Сборка MuPDF
+        if: steps.mupdf-cache.outputs.cache-hit != 'true'
+        run: |
+          set -e
+          mkdir -p .deps
+          curl -sSL -o mupdf.tar.gz "$MUPDF_URL/mupdf-$MUPDF_VERSION-source.tar.gz"
+          tar xzf mupdf.tar.gz
+          cd "mupdf-$MUPDF_VERSION-source"
+          make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no libs
+          make build=release prefix="$MUPDF_INC/.." install-libs
+
+      - name: Сборка и тесты
+        run: |
+          set -e
+          make VERSION="${{ steps.v.outputs.version }}"
+          make test-core
+          make test-web
+
+      - name: Упаковка tar.gz
+        run: |
+          set -e
+          VER="${{ steps.v.outputs.version }}"
+          NAME="ttn-web-$VER-linux-x86_64"
+          mkdir -p "dist/$NAME"
+          cp ttn_web ttn_add_field settings.example.ini README.md LICENSE "dist/$NAME/"
+          cd dist
+          tar czf "$NAME.tar.gz" "$NAME"
+          rm -rf "$NAME"
+          ls -lh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-linux
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  macos:
+    name: macOS (MuPDF из Homebrew)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Версия и архитектура
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
+
+      - name: MuPDF
+        run: |
+          brew install mupdf
+          PREFIX="$(brew --prefix mupdf)"
+          LIBS="-lmupdf"
+          if ls "$PREFIX/lib/libmupdf-third."* >/dev/null 2>&1; then
+            LIBS="-lmupdf -lmupdf-third"
+          fi
+          {
+            echo "MUPDF_INC=$PREFIX/include"
+            echo "MUPDF_LIB=$PREFIX/lib"
+            echo "MUPDF_LIBS=$LIBS"
+            echo "SYS_LIBS=-lm -lz"
+          } >> "$GITHUB_ENV"
+
+      - name: Сборка и тесты
+        run: |
+          set -e
+          make VERSION="${{ steps.v.outputs.version }}"
+          make test-core
+          make test-web
+
+      - name: Упаковка (libmupdf.dylib рядом с бинарниками)
+        run: |
+          set -e
+          VER="${{ steps.v.outputs.version }}"
+          ARCH="${{ steps.v.outputs.arch }}"
+          NAME="ttn-web-$VER-macos-$ARCH"
+          PREFIX="$(brew --prefix mupdf)"
+
+          mkdir -p "dist/$NAME"
+          cp ttn_web ttn_add_field settings.example.ini README.md LICENSE "dist/$NAME/"
+          cp "$PREFIX/lib/libmupdf.dylib" "dist/$NAME/"
+
+          # Зависимость от MuPDF -> @executable_path, чтобы архив работал
+          # на любой машине без Homebrew.
+          for bin in ttn_web ttn_add_field; do
+            dep="$(otool -L "dist/$NAME/$bin" | awk 'NR > 1 {print $1}' | grep mupdf | head -1)"
+            if [ -n "$dep" ]; then
+              install_name_tool -change "$dep" "@executable_path/libmupdf.dylib" "dist/$NAME/$bin"
+            fi
+            codesign --force --sign - "dist/$NAME/$bin" 2>/dev/null || true
+          done
+          install_name_tool -id "@executable_path/libmupdf.dylib" "dist/$NAME/libmupdf.dylib" || true
+          codesign --force --sign - "dist/$NAME/libmupdf.dylib" 2>/dev/null || true
+
+          echo "проверка зависимостей:"
+          otool -L "dist/$NAME/ttn_web"
+          "dist/$NAME/ttn_web" --version
+
+          cd dist
+          tar czf "$NAME.tar.gz" "$NAME"
+          rm -rf "$NAME"
+          ls -lh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-macos
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
+  docker:
+    name: Образ в GHCR
+    runs-on: ubuntu-latest
+    if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Версия и имя образа
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          OWNER="$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/$OWNER/ttn-web" >> "$GITHUB_OUTPUT"
+          echo "образ: ghcr.io/$OWNER/ttn-web:$VERSION"
+
+      - name: Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Вход в GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Сборка и публикация
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
+            ${{ steps.v.outputs.image }}:latest
+          labels: |
+            org.opencontainers.image.title=ttn-web
+            org.opencontainers.image.description=Веб-сервер и CLI заполнения ТТН (C + MuPDF)
+            org.opencontainers.image.version=${{ steps.v.outputs.version }}
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  # ---------------------------------------------------------------------------
+  release:
+    name: Публикация релиза
+    runs-on: ubuntu-latest
+    needs: [windows, linux, macos]
+    if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Версия
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Скачать артефакты
+        uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+
+      - name: Собрать SHA256SUMS.txt
+        run: |
+          set -e
+          cd dist
+          ls -lh
+          sha256sum *.zip *.tar.gz | sort > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: ttn-web ${{ github.ref_name }}
+          generate_release_notes: true
+          body: |
+            ## Заполнение ТТН через браузер
+
+            Локальный веб-сервер на C11 + MuPDF: выбор PDF → 5 полей → готовый PDF.
+            На машине пользователя не нужно ничего, кроме самого exe.
+
+            ### Windows 7 / 10 / 11 (x64)
+
+            1. Скачать `ttn-web-${{ steps.v.outputs.version }}-windows-x64.zip` и распаковать.
+            2. Запустить `start-ttn-web.bat` (или `ttn_web.exe --port 8080`).
+            3. Открыть <http://127.0.0.1:8080/>.
+
+            Бинарник собран с CRT = `msvcrt.dll`, импорты проверены на отсутствие
+            API новее Windows 7. Брандмауэр, автозапуск и сборка MuPDF —
+            в `WINDOWS7.md` внутри архива.
+
+            ### Linux x86_64
+
+            ```bash
+            tar xzf ttn-web-${{ steps.v.outputs.version }}-linux-x86_64.tar.gz
+            cd ttn-web-${{ steps.v.outputs.version }}-linux-x86_64
+            ./ttn_web --port 8080 --config settings.example.ini
+            ```
+
+            MuPDF слинкован статически — дополнительных пакетов не нужно.
+
+            ### macOS
+
+            ```bash
+            tar xzf ttn-web-${{ steps.v.outputs.version }}-macos-*.tar.gz
+            cd ttn-web-${{ steps.v.outputs.version }}-macos-*
+            ./ttn_web --port 8080
+            ```
+
+            `libmupdf.dylib` лежит рядом (зависимость переписана на
+            `@executable_path`), Homebrew не требуется.
+
+            ### Docker
+
+            ```bash
+            docker run --rm -p 8080:8080 \
+              -v "$PWD/settings.ini:/app/settings.ini:ro" \
+              --entrypoint ttn_web ghcr.io/sergeikabak/ttn-web:${{ steps.v.outputs.version }} \
+              --port 8080 --config /app/settings.ini
+            ```
+
+            ### Консольная утилита
+
+            В каждом архиве есть `ttn_add_field`:
+
+            ```bash
+            ./ttn_add_field in.pdf out.pdf -c settings.ini
+            ```
+
+            Контрольные суммы: `sha256sum -c SHA256SUMS.txt`.
+          files: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
