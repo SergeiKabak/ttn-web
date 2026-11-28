@@ -117,10 +117,18 @@ cat > "$OUT_DIR/start-ttn-web.bat" <<'BAT'
 @echo off
 chcp 65001 >nul
 cd /d "%~dp0"
+
+rem Default field values: settings.ini if present, otherwise settings.example.ini.
+if exist settings.ini (
+    set "CFG=--config settings.ini"
+) else (
+    set "CFG=--config settings.example.ini"
+)
+
 echo Запуск сервера ТТН на http://127.0.0.1:8080/
 echo Остановка — Ctrl+C
 start "" http://127.0.0.1:8080/
-ttn_web.exe --port 8080 --config settings.ini
+ttn_web.exe --port 8080 %CFG%
 pause
 BAT
 

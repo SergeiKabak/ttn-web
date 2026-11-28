@@ -127,8 +127,10 @@ jobs:
 
   # ---------------------------------------------------------------------------
   linux:
-    name: Linux x86_64 (статическая линковка)
-    runs-on: ubuntu-latest
+    name: Linux x86_64 (статическая линковка MuPDF)
+    # 22.04: glibc 2.35 — работает на Ubuntu 22.04+/Debian 12+/RHEL 9+,
+    # а не только на самом свежем Ubuntu.
+    runs-on: ubuntu-22.04
     env:
       MUPDF_INC: ${{ github.workspace }}/.deps/mupdf/include
       MUPDF_LIB: ${{ github.workspace }}/.deps/mupdf/lib
@@ -400,7 +402,8 @@ jobs:
             ./ttn_web --port 8080 --config settings.example.ini
             ```
 
-            MuPDF слинкован статически — дополнительных пакетов не нужно.
+            MuPDF слинкован статически; нужен только glibc 2.35+
+            (Ubuntu 22.04, Debian 12, RHEL 9 и новее).
 
             ### macOS
 
