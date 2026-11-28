@@ -31,7 +31,7 @@ env:
 jobs:
   # ---------------------------------------------------------------------------
   linux:
-    name: Linux (MuPDF ${{ env.MUPDF_VERSION }} из исходников)
+    name: Linux (MuPDF 1.23.2 из исходников)
     runs-on: ubuntu-latest
     env:
       MUPDF_INC: ${{ github.workspace }}/.deps/mupdf/include
@@ -259,7 +259,7 @@ jobs:
           docker run --rm --entrypoint ttn_web ttn-web:ci --version
           docker run -d --name ttn-ci -p 18080:8080 --entrypoint ttn_web \
             ttn-web:ci --port 8080 --host 0.0.0.0 --config /app/settings.example.ini
-          for i in $(seq 1 60); do
+          for _ in $(seq 1 60); do
             curl -fsS -m 1 http://127.0.0.1:18080/healthz >/dev/null 2>&1 && break
             sleep 0.5
           done

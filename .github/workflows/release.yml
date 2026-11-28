@@ -86,11 +86,20 @@ jobs:
         run: |
           set -e
           x86_64-w64-mingw32-objdump -p build-win/ttn_web.exe > /tmp/imports.txt
-          ! grep -qi "api-ms-win-crt" /tmp/imports.txt
-          ! grep -qi "libwinpthread" /tmp/imports.txt
+          if grep -qi "api-ms-win-crt" /tmp/imports.txt; then
+            echo "❌ exe тянет UCRT — на чистой Windows 7 SP1 не запустится"
+            exit 1
+          fi
+          if grep -qi "libwinpthread" /tmp/imports.txt; then
+            echo "❌ exe тянет libwinpthread-1.dll"
+            exit 1
+          fi
           for api in GetSystemTimePreciseAsFileTime SetThreadDescription WaitOnAddress \
                      WakeByAddressAll CreateFile2 GetOverlappedResultEx PrefetchVirtualMemory; do
-            ! grep -q " $api\$" /tmp/imports.txt
+            if grep -q " $api\$" /tmp/imports.txt; then
+              echo "❌ найден API новее Windows 7: $api"
+              exit 1
+            fi
           done
           echo "✅ импорты совместимы с Windows 7"
           grep "DLL Name" /tmp/imports.txt | sort -u
@@ -346,7 +355,7 @@ jobs:
           set -e
           cd dist
           ls -lh
-          sha256sum *.zip *.tar.gz | sort > SHA256SUMS.txt
+          sha256sum ./*.zip ./*.tar.gz | sort > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Release
