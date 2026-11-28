@@ -657,8 +657,8 @@ static void resolve_paths(ttn_options_t *o)
         }
     }
 
-    if ((o->background || o->daemon_child || o->service || o->stop) &&
-        !o->pid_path[0])
+    if ((o->background || o->daemon_child || o->service || o->stop ||
+         o->install_service) && !o->pid_path[0])
         path_beside_exe(o->pid_path, sizeof(o->pid_path), "ttn_web.pid");
 
     if ((o->background || o->daemon_child || o->service || o->install_service) &&
@@ -1243,6 +1243,27 @@ int main(int argc, char **argv)
     if (g_opts.workers <= 0 || g_opts.workers > 64)
         g_opts.workers = 4;
 
+    /* Имя службы: только безопасные символы (попадает в binPath и в SCM). */
+    {
+        size_t k;
+        int bad = 0;
+
+        if (!g_opts.service_name[0] || strlen(g_opts.service_name) > 200)
+            bad = 1;
+        for (k = 0; !bad && g_opts.service_name[k]; k++) {
+            char c = g_opts.service_name[k];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'))
+                bad = 1;
+        }
+        if (bad) {
+            fprintf(stderr, "Некорректное --service-name: '%s' "
+                            "(разрешены буквы, цифры, '-', '_', '.')\n",
+                    g_opts.service_name);
+            return EXIT_FAILURE;
+        }
+    }
+
     resolve_paths(&g_opts);
 
     /* ---- фоновый запуск: порождаем копию без консоли и выходим ---- */
@@ -1260,8 +1281,13 @@ int main(int argc, char **argv)
         }
     }
 
-    /* ---- лог в файл (служба/фон) ---- */
-    if (g_opts.log_path[0])
+    /*
+     * Лог в файл — только когда консоли нет (фон/служба).
+     * Установка/удаление службы и --stop выполняются интерактивно,
+     * их сообщения должны быть видны в окне.
+     */
+    if (g_opts.log_path[0] && !g_opts.install_service && !g_opts.uninstall_service &&
+        !g_opts.show_status && !g_opts.stop)
         ttn_log_open(g_opts.log_path);
 
     /* ---- остановка фонового экземпляра ---- */
@@ -1296,7 +1322,7 @@ int main(int argc, char **argv)
             fprintf(stderr, "Режим --service поддерживается только в Windows.\n");
             return EXIT_FAILURE;
         }
-        rc = ttn_service_dispatch(run_server);
+        rc = ttn_service_dispatch(run_server, g_opts.service_name);
 #if defined(_WIN32)
         if (rc == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT)
             ttn_logf("Запуск не из SCM: используйте --install-service "

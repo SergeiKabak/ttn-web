@@ -28,6 +28,7 @@ static SERVICE_STATUS_HANDLE g_status_handle = NULL;
 static SERVICE_STATUS g_status;
 static HANDLE g_worker = NULL;
 static ttn_service_run_fn g_run_server = NULL;
+static WCHAR g_service_name[256] = L"ttn-web";
 
 /* ---------------------------------------------------------------------- */
 /* Статус службы                                                           */
@@ -72,6 +73,7 @@ static DWORD WINAPI worker_thread(LPVOID param)
 
     (void)param;
     /* Сервер завершился сам (или по STOP) — сообщаем SCM, что служба встала. */
+    ttn_logf("Служба: сервер завершился с кодом %d", rc);
     report_status(SERVICE_STOPPED, (DWORD)rc, 0);
     return (DWORD)rc;
 }
@@ -86,10 +88,13 @@ static DWORD WINAPI service_ctrl(DWORD control, DWORD event_type, LPVOID data,
     switch (control) {
     case SERVICE_CONTROL_STOP:
     case SERVICE_CONTROL_SHUTDOWN:
+        ttn_logf("Служба: получена команда остановки (код %lu)",
+                 (unsigned long)control);
         report_status(SERVICE_STOP_PENDING, NO_ERROR, 30000);
         ttn_http_stop(); /* accept-цикл проверяет флаг каждые 400 мс */
         if (g_worker)
             WaitForSingleObject(g_worker, 25000);
+        ttn_logf("Служба: остановлена");
         report_status(SERVICE_STOPPED, NO_ERROR, 0);
         return NO_ERROR;
 
@@ -107,9 +112,12 @@ static void WINAPI service_main(DWORD argc, LPWSTR *argv)
     (void)argc;
     (void)argv;
 
-    g_status_handle = RegisterServiceCtrlHandlerExW(L"ttn-web", service_ctrl, NULL);
-    if (!g_status_handle)
+    g_status_handle = RegisterServiceCtrlHandlerExW(g_service_name, service_ctrl, NULL);
+    if (!g_status_handle) {
+        ttn_logf("Служба: RegisterServiceCtrlHandlerEx не удался (код %lu)",
+                 (unsigned long)GetLastError());
         return;
+    }
 
     memset(&g_status, 0, sizeof(g_status));
     report_status(SERVICE_START_PENDING, NO_ERROR, 10000);
@@ -121,6 +129,7 @@ static void WINAPI service_main(DWORD argc, LPWSTR *argv)
     }
 
     report_status(SERVICE_RUNNING, NO_ERROR, 0);
+    ttn_logf("Служба: запущена под управлением SCM");
 }
 
 int ttn_service_supported(void)
@@ -128,13 +137,21 @@ int ttn_service_supported(void)
     return 0;
 }
 
-int ttn_service_dispatch(ttn_service_run_fn run_server)
+int ttn_service_dispatch(ttn_service_run_fn run_server, const char *name)
 {
     SERVICE_TABLE_ENTRYW table[2];
 
     g_run_server = run_server;
 
-    table[0].lpServiceName = (LPWSTR)L"ttn-web";
+    /* Имя должно совпадать с тем, что зарегистрировано в SCM. */
+    g_service_name[0] = L'\0';
+    if (name && name[0])
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, g_service_name,
+                            (int)(sizeof(g_service_name) / sizeof(WCHAR)));
+    if (!g_service_name[0])
+        wcscpy(g_service_name, L"ttn-web");
+
+    table[0].lpServiceName = g_service_name;
     table[0].lpServiceProc = service_main;
     table[1].lpServiceName = NULL;
     table[1].lpServiceProc = NULL;
@@ -350,9 +367,10 @@ int ttn_service_supported(void)
     return -1;
 }
 
-int ttn_service_dispatch(ttn_service_run_fn run_server)
+int ttn_service_dispatch(ttn_service_run_fn run_server, const char *name)
 {
     (void)run_server;
+    (void)name;
     fprintf(stderr, "Служба Windows поддерживается только в Windows-сборке.\n");
     return 1;
 }

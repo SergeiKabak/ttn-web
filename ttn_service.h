@@ -21,7 +21,10 @@ int ttn_service_supported(void);
  * остановки (возвращает код выхода). Блокируется до остановки службы.
  */
 typedef int (*ttn_service_run_fn)(void);
-int ttn_service_dispatch(ttn_service_run_fn run_server);
+
+/* name — имя службы, под которым она зарегистрирована в SCM (должно совпадать
+ * с тем, что попало в binPath при установке). */
+int ttn_service_dispatch(ttn_service_run_fn run_server, const char *name);
 
 /*
  * Установить/обновить службу с автозапуском.

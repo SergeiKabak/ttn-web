@@ -247,6 +247,24 @@ INI
     [ "$stopped" -eq 1 ] && ok "--stop остановил фоновый процесс" \
                          || { bad "--stop не остановил процесс"; tail -5 "$BG_DIR/stop.log"; }
 
+    # --- --service вне SCM: должен корректно отказать (код 1063) и писать лог ---
+    printf '\n[wine] режим службы (--service вне SCM)\n'
+    SVC_LOG="$BG_DIR/service.log"
+    SVC_LOGREG="Z:$(printf '%s' "$SVC_LOG" | tr '/' '\\')"
+    rm -f "$SVC_LOG"
+    ( cd "$BG_DIR" && WINEDEBUG=-all wine ./ttn_web.exe --service \
+        --port "$((PORT + 3))" --log "$SVC_LOGREG" \
+        > "$BG_DIR/service_stdout.log" 2>&1 )
+    svc_rc=$?
+    [ "$svc_rc" -ne 0 ] && ok "--service вне SCM завершился с ошибкой (код $svc_rc)" \
+                        || bad "--service вне SCM не вернул ошибку"
+    if grep -q "Запуск не из SCM" "$SVC_LOG" 2>/dev/null; then
+        ok "запись в лог из режима службы работает"
+    else
+        bad "лог режима службы пуст или не создан"
+        tail -3 "$BG_DIR/service_stdout.log" 2>/dev/null
+    fi
+
     # --- служба Windows (best-effort: не все версии wine умеют SCM) ---
     printf '\n[wine] служба Windows (SCM)\n'
     SVC_PORT="$((PORT + 2))"
