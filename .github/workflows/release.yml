@@ -231,8 +231,10 @@ jobs:
           curl -sSL -o mupdf.tar.gz "$MUPDF_URL/mupdf-$MUPDF_VERSION-source.tar.gz"
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
+          # USE_SYSTEM_ZLIB: bundled zlib не собирается со свежими Xcode SDK.
           make -j"$(sysctl -n hw.ncpu)" build=release \
-               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no libs
+               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
+               USE_SYSTEM_ZLIB=yes libs
           make build=release prefix="$PREFIX" install-libs
           ls -l "$PREFIX/lib"
 
