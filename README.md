@@ -1,4 +1,4 @@
-# c_ozon_ttn
+# ttn-web
 
 [![CI](https://github.com/SergeiKabak/ttn-web/actions/workflows/ci.yml/badge.svg)](https://github.com/SergeiKabak/ttn-web/actions/workflows/ci.yml)
 [![Release](https://github.com/SergeiKabak/ttn-web/actions/workflows/release.yml/badge.svg)](https://github.com/SergeiKabak/ttn-web/actions/workflows/release.yml)
@@ -8,7 +8,8 @@
 (Товарно-транспортная накладная) на чистом **C11 + MuPDF**. Без Python, Rust,
 Node и прочих рантаймов.
 
-Логика перенесена из Rust-проекта `ozon_bot/src/pdf.rs`.
+Логика перенесена из Rust-проекта `ozon_bot/src/pdf.rs`. Каталог в исходном
+монорепозитории назывался `c_ozon_ttn` — отсюда имя в командах ниже.
 
 Два продукта из одного ядра:
 
@@ -78,7 +79,7 @@ build-win7.sh       сборка под Windows 7 (MinGW-w64)
 ### Команды
 
 ```bash
-cd c_ozon_ttn
+cd c_ozon_ttn        # каталог проекта; на GitHub это корень репозитория
 
 # MuPDF в стандартных путях (/usr/local)
 make
