@@ -73,8 +73,10 @@ jobs:
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
           make -j"$(nproc)" OS=mingw64-cross build=release \
-               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no libs
-          make OS=mingw64-cross build=release prefix="$PREFIX" install-libs
+               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
+               prefix="$PREFIX" install-libs
+          test -f "$PREFIX/lib/libmupdf.a"
+          test -f "$PREFIX/lib/libmupdf-third.a"
 
       - name: Сборка exe
         env:
@@ -166,8 +168,9 @@ jobs:
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
           make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no \
-               USE_TESSERACT=no libs
-          make build=release prefix="$MUPDF_INC/.." install-libs
+               USE_TESSERACT=no prefix="$MUPDF_INC/.." install-libs
+          test -f "$MUPDF_LIB/libmupdf.a"
+          test -f "$MUPDF_LIB/libmupdf-third.a"
 
       - name: Сборка и тесты
         run: |
@@ -232,10 +235,12 @@ jobs:
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
           # USE_SYSTEM_ZLIB: bundled zlib не собирается со свежими Xcode SDK.
+          # Один вызов make — флаги обязаны попасть и в install-libs (libs-зависимость).
           make -j"$(sysctl -n hw.ncpu)" build=release \
                HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
-               USE_SYSTEM_ZLIB=yes libs
-          make build=release prefix="$PREFIX" install-libs
+               USE_SYSTEM_ZLIB=yes prefix="$PREFIX" install-libs
+          test -f "$PREFIX/lib/libmupdf.a"
+          test -f "$PREFIX/lib/libmupdf-third.a"
           ls -l "$PREFIX/lib"
 
       - name: Сборка и тесты

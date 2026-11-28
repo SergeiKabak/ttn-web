@@ -61,9 +61,13 @@ jobs:
           curl -sSL -o mupdf.tar.gz "$MUPDF_URL/mupdf-$MUPDF_VERSION-source.tar.gz"
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
-          make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no \
-               USE_TESSERACT=no libs
-          make build=release prefix="$MUPDF_INC/.." install-libs
+          # Один вызов make: install-libs зависит от libs, и флаги должны
+          # попасть в тот же вызов — иначе второй make пересоберёт bundled zlib.
+          make -j"$(nproc)" build=release \
+               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
+               prefix="$MUPDF_INC/.." install-libs
+          test -f "$MUPDF_LIB/libmupdf.a"
+          test -f "$MUPDF_LIB/libmupdf-third.a"
           ls -l "$MUPDF_LIB"
 
       - name: Сборка
@@ -156,8 +160,10 @@ jobs:
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
           make -j"$(nproc)" OS=mingw64-cross build=release \
-               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no libs
-          make OS=mingw64-cross build=release prefix="$PREFIX" install-libs
+               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no \
+               prefix="$PREFIX" install-libs
+          test -f "$PREFIX/lib/libmupdf.a"
+          test -f "$PREFIX/lib/libmupdf-third.a"
           ls -l "$PREFIX/lib"
 
       - name: Сборка ttn_web.exe / ttn_add_field.exe
