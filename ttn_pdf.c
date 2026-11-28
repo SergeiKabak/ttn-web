@@ -523,6 +523,7 @@ static int run_pdf(const unsigned char *in, size_t in_len, const ttn_fill_t *fil
     fz_var(page);
     fz_var(result);
     fz_var(result_len);
+    fz_var(rc);
 
     if (out)
         *out = NULL;

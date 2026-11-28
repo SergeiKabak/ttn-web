@@ -61,7 +61,8 @@ jobs:
           curl -sSL -o mupdf.tar.gz "$MUPDF_URL/mupdf-$MUPDF_VERSION-source.tar.gz"
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
-          make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no libs
+          make -j"$(nproc)" build=release HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no \
+               USE_TESSERACT=no libs
           make build=release prefix="$MUPDF_INC/.." install-libs
           ls -l "$MUPDF_LIB"
 
@@ -136,7 +137,7 @@ jobs:
       - name: Зависимости
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 make curl zip >/dev/null
+          sudo apt-get install -y -qq gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 make curl zip >/dev/null
 
       - name: Кэш сборки MuPDF для MinGW
         id: mupdf-cache
@@ -155,7 +156,7 @@ jobs:
           tar xzf mupdf.tar.gz
           cd "mupdf-$MUPDF_VERSION-source"
           make -j"$(nproc)" OS=mingw64-cross build=release \
-               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no libs
+               HAVE_X11=no HAVE_GLUT=no HAVE_CURL=no USE_TESSERACT=no libs
           make OS=mingw64-cross build=release prefix="$PREFIX" install-libs
           ls -l "$PREFIX/lib"
 

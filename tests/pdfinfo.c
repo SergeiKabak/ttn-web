@@ -30,6 +30,10 @@ int main(int argc, char **argv)
     pdf_page *page = NULL;
     int failed = 0;
 
+    fz_var(doc);
+    fz_var(page);
+    fz_var(failed);
+
     if (argc < 2) {
         fprintf(stderr, "Использование: %s <file.pdf>\n", argv[0]);
         return 2;

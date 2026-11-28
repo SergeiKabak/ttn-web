@@ -77,6 +77,7 @@ static int inspect_pdf(const unsigned char *data, size_t len,
     fz_context *ctx;
     int count = -1;
 
+    fz_var(count);
     ctx = fz_new_context(NULL, NULL, FZ_STORE_DEFAULT);
     if (!ctx)
         return -1;
@@ -226,6 +227,7 @@ static void test_bad_input(const unsigned char *in, size_t in_len)
     char err[512];
     int rc;
 
+    (void)in_len; /* оставлен для симметрии сигнатуры соседних тестов */
     printf("\n[4] Некорректный вход\n");
 
     err[0] = '\0';
