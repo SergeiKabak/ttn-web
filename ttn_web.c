@@ -26,28 +26,48 @@
 
 #if defined(_WIN32)
 #include <shellapi.h>
+#include <direct.h> /* _getcwd */
 #endif
 
 #include "ttn_config.h"
 #include "ttn_pdf.h"
+#include "ttn_service.h"
 #include "ttn_http.h"
 #include "ttn_multipart.h"
 
 #include "ttn_web_html.h" /* сгенерирован из web/index.html */
 
 #ifndef TTN_WEB_VERSION
-#define TTN_WEB_VERSION "1.0"
+#define TTN_WEB_VERSION "1.1.0"
 #endif
 #define TTN_WEB_DEF_PORT  8080
 #define TTN_WEB_DEF_UPLOAD_MB 32
 #define TTN_WEB_MAX_PARTS 24
 
 /* Настройки, заданные в командной строке. */
+typedef struct {
+    int port;
+    char bind_addr[64];
+    char config_path[1024];
+    int have_config;
+    int max_upload_mb;
+    int workers;
+    int do_open;
+    int background;         /* --background: уйти в фон без окна */
+    int daemon_child;       /* внутренний флаг потомка/службы */
+    int service;            /* --service: работа под SCM */
+    int install_service;    /* --install-service */
+    int uninstall_service;  /* --uninstall-service */
+    int stop;               /* --stop: остановить работающий экземпляр */
+    int show_status;        /* --service-status */
+    char service_name[64];
+    char log_path[1024];
+    char pid_path[1024];
+} ttn_options_t;
+
 static ttn_config_t g_cfg;             /* значения полей по умолчанию (INI) */
 static int g_cfg_loaded = 0;
-static int g_max_upload_mb = TTN_WEB_DEF_UPLOAD_MB;
-static int g_port = TTN_WEB_DEF_PORT;
-static char g_bind_addr[64] = "0.0.0.0";
+static ttn_options_t g_opts;           /* настройки запуска */
 
 /* ---------------------------------------------------------------------- */
 /* Динамический буфер строки                                               */
@@ -230,7 +250,7 @@ static int render_index(strbuf_t *out)
                 return -1;
         } else if (key_len == 13 && strncmp(open + 2, "MAX_UPLOAD_MB", 13) == 0) {
             char num[16];
-            snprintf(num, sizeof(num), "%d", g_max_upload_mb);
+            snprintf(num, sizeof(num), "%d", g_opts.max_upload_mb);
             if (sb_adds(out, num) != 0)
                 return -1;
         } else if (key_len == 7 && strncmp(open + 2, "VERSION", 7) == 0) {
@@ -525,12 +545,24 @@ static void handle_connection(ttn_http_conn_t *conn, ttn_http_request_t *req,
 }
 
 /* ---------------------------------------------------------------------- */
-/* Запуск                                                                  */
+/* Настройки, пути, pid-файл                                               */
 /* ---------------------------------------------------------------------- */
+
+static volatile int g_stop_requested = 0;
+
+#if defined(_WIN32)
+#define TTN_PATH_SEP "\\"
+#else
+#define TTN_PATH_SEP "/"
+#endif
+
+#define TTN_SERVICE_NAME_DEFAULT "ttn-web"
+#define TTN_SERVICE_DISPLAY      "TTN Web (заполнение ТТН)"
 
 static void on_signal(int sig)
 {
     (void)sig;
+    g_stop_requested = 1;
     ttn_http_stop();
 }
 
@@ -547,12 +579,28 @@ static void print_usage(const char *prog)
         "  --config FILE       INI-файл со значениями по умолчанию (settings.ini)\n"
         "  --max-upload MB     максимальный размер PDF, МБ (по умолчанию %d)\n"
         "  --workers N         одновременных обработок PDF (по умолчанию 4)\n"
-        "  --open              открыть браузер с http://127.0.0.1:<порт> (Windows)\n"
+        "  --open              открыть браузер с http://127.0.0.1:<порт>\n"
+        "\n"
+        "Фоновый режим (без окна консоли):\n"
+        "  --background        запустить копию в фоне и выйти из консоли\n"
+        "  --log FILE          файл лога (по умолчанию ttn_web.log рядом с exe)\n"
+        "  --pid-file FILE     файл с PID (по умолчанию ttn_web.pid рядом с exe)\n"
+        "  --stop              остановить фоновый экземпляр по pid-файлу\n"
+        "\n"
+        "Служба Windows (автозапуск при загрузке, без входа пользователя):\n"
+        "  --install-service   установить службу (нужны права администратора)\n"
+        "  --uninstall-service остановить и удалить службу\n"
+        "  --service-status    показать состояние службы\n"
+        "  --service           внутренний режим: работа под управлением SCM\n"
+        "  --service-name NAME имя службы (по умолчанию " TTN_SERVICE_NAME_DEFAULT ")\n"
+        "\n"
         "  --help, --version\n\n"
         "Примеры:\n"
         "  %s --port 8080 --config settings.ini\n"
-        "  %s --host 127.0.0.1 --port 8080\n",
-        TTN_WEB_VERSION, prog, TTN_WEB_DEF_PORT, TTN_WEB_DEF_UPLOAD_MB, prog, prog);
+        "  %s --background --port 8080        (в фоне, лог в ttn_web.log)\n"
+        "  %s --install-service --port 8080   (служба с автозапуском)\n"
+        "  %s --stop                          (остановить фоновый)\n",
+        TTN_WEB_VERSION, prog, TTN_WEB_DEF_PORT, TTN_WEB_DEF_UPLOAD_MB, prog, prog, prog, prog);
 }
 
 static void open_browser(const char *url)
@@ -560,67 +608,560 @@ static void open_browser(const char *url)
 #if defined(_WIN32)
     ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL);
 #else
-    printf("Откройте в браузере: %s\n", url);
+    ttn_logf("Откройте в браузере: %s", url);
 #endif
 }
 
-/* Есть ли файл (без шумных сообщений parse_ini). */
 static int file_readable(const char *path)
 {
-    FILE *fp = ttn_fopen_utf8(path, "rb");
+    FILE *fp;
 
+    if (!path || !path[0])
+        return 0;
+    fp = ttn_fopen_utf8(path, "rb");
     if (!fp)
         return 0;
     fclose(fp);
     return 1;
 }
 
-/* Ищет settings.ini рядом с exe и в текущем каталоге. */
-static int load_default_config(void)
+/* Каталог exe + имя файла. */
+static void path_beside_exe(char *out, size_t out_len, const char *name)
 {
-    static const char *candidates[] = {"settings.ini", "settings.example.ini", NULL};
-    char exe_dir[1024];
-    int i;
+    char dir[512];
+    char joined[1024];
 
-    ttn_exe_dir(exe_dir, sizeof(exe_dir));
+    ttn_exe_dir(dir, sizeof(dir));
+    if (dir[0])
+        snprintf(joined, sizeof(joined), "%s" TTN_PATH_SEP "%s", dir, name);
+    else
+        snprintf(joined, sizeof(joined), "%s", name);
+    snprintf(out, out_len, "%s", joined);
+}
 
-    for (i = 0; candidates[i]; i++) {
-        char path[1200];
+/* Подставить пути по умолчанию для фона/службы и найти settings.ini. */
+static void resolve_paths(ttn_options_t *o)
+{
+    if (!o->have_config) {
+        char near_exe[sizeof(o->config_path)];
 
-        if (file_readable(candidates[i]) && parse_ini(candidates[i], &g_cfg) == 0) {
-            printf("Конфигурация: %s (%d полей)\n", candidates[i], g_cfg.count);
-            g_cfg_loaded = 1;
-            return 0;
-        }
-        if (exe_dir[0]) {
-            snprintf(path, sizeof(path), "%s/%s", exe_dir, candidates[i]);
-            if (file_readable(path) && parse_ini(path, &g_cfg) == 0) {
-                printf("Конфигурация: %s (%d полей)\n", path, g_cfg.count);
-                g_cfg_loaded = 1;
-                return 0;
+        if (file_readable("settings.ini")) {
+            snprintf(o->config_path, sizeof(o->config_path), "settings.ini");
+            o->have_config = 1;
+        } else {
+            path_beside_exe(near_exe, sizeof(near_exe), "settings.ini");
+            if (file_readable(near_exe)) {
+                snprintf(o->config_path, sizeof(o->config_path), "%s", near_exe);
+                o->have_config = 1;
             }
         }
     }
-    printf("Конфигурация не найдена — все поля пустые "
-           "(укажите --config settings.ini, чтобы задать значения по умолчанию)\n");
-    return -1;
+
+    if ((o->background || o->daemon_child || o->service || o->stop) &&
+        !o->pid_path[0])
+        path_beside_exe(o->pid_path, sizeof(o->pid_path), "ttn_web.pid");
+
+    if ((o->background || o->daemon_child || o->service || o->install_service) &&
+        !o->log_path[0])
+        path_beside_exe(o->log_path, sizeof(o->log_path), "ttn_web.log");
 }
+
+/* ---- pid-файл ---- */
+
+static int write_pid_file(const char *path)
+{
+    FILE *fp;
+    long pid;
+
+    if (!path || !path[0])
+        return -1;
+#if defined(_WIN32)
+    pid = (long)GetCurrentProcessId();
+#else
+    pid = (long)getpid();
+#endif
+    fp = ttn_fopen_utf8(path, "w");
+    if (!fp)
+        return -1;
+    fprintf(fp, "%ld\n", pid);
+    fclose(fp);
+    return 0;
+}
+
+/* Сделать путь абсолютным (не требует существования файла). */
+static void make_absolute(const char *in, char *out, size_t out_len)
+{
+    char cwd[1024];
+
+    if (!in || !in[0]) {
+        out[0] = '\0';
+        return;
+    }
+#if defined(_WIN32)
+    if (in[0] == '\\' || (in[0] && in[1] == ':'))
+#else
+    if (in[0] == '/')
+#endif
+    {
+        snprintf(out, out_len, "%s", in);
+        return;
+    }
+
+#if defined(_WIN32)
+    if (!_getcwd(cwd, (int)sizeof(cwd)))
+        cwd[0] = '\0';
+#else
+    if (!getcwd(cwd, sizeof(cwd)))
+        cwd[0] = '\0';
+#endif
+
+    /* Копируем вручную: snprintf("%s/%s") даёт -Wformat-truncation на GCC. */
+    {
+        const char *parts[3];
+        size_t used = 0;
+        int k;
+
+        parts[0] = cwd[0] ? cwd : NULL;
+        parts[1] = TTN_PATH_SEP;
+        parts[2] = in;
+
+        for (k = 0; k < 3; k++) {
+            size_t j;
+
+            if (!parts[k])
+                continue;
+            for (j = 0; parts[k][j] && used + 1 < out_len; j++)
+                out[used++] = parts[k][j];
+        }
+        out[used] = '\0';
+    }
+}
+
+/* Жив ли процесс (для «уже запущен» и для --stop). */
+static int is_pid_alive(long pid)
+{
+    if (pid <= 0)
+        return 0;
+#if defined(_WIN32)
+    {
+        HANDLE h = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,
+                              FALSE, (DWORD)pid);
+        DWORD code = 0;
+
+        if (!h)
+            return 0;
+        if (GetExitCodeProcess(h, &code)) {
+            CloseHandle(h);
+            return code == STILL_ACTIVE;
+        }
+        CloseHandle(h);
+        return 0;
+    }
+#else
+    return kill((pid_t)pid, 0) == 0;
+#endif
+}
+
+static long read_pid_file(const char *path)
+{
+    FILE *fp;
+    long pid = -1;
+
+    if (!path || !path[0])
+        return -1;
+    fp = ttn_fopen_utf8(path, "r");
+    if (!fp)
+        return -1;
+    if (fscanf(fp, "%ld", &pid) != 1)
+        pid = -1;
+    fclose(fp);
+    return pid;
+}
+
+/* ---- именованное событие остановки (Windows, мягкая остановка) ---- */
+
+#if defined(_WIN32)
+static HANDLE g_stop_event = NULL;
+
+static void stop_event_name(char *out, size_t out_len)
+{
+    long pid = (long)GetCurrentProcessId();
+    snprintf(out, out_len, "Local\\ttn_web_stop_%ld", pid);
+}
+
+static void stop_event_create(void)
+{
+    char name[128];
+
+    stop_event_name(name, sizeof(name));
+    g_stop_event = CreateEventA(NULL, TRUE, FALSE, name);
+}
+
+static int stop_event_signalled(void *userdata)
+{
+    (void)userdata;
+    if (!g_stop_event)
+        return 0;
+    return WaitForSingleObject(g_stop_event, 0) == WAIT_OBJECT_0;
+}
+#endif
+
+/*
+ * Остановить работающий экземпляр по pid-файлу.
+ * Windows: сначала пробуем мягко — именованное событие; если не вышло
+ * (старая версия/чужой процесс), завершаем TerminateProcess.
+ * POSIX: SIGTERM (обрабатывается в on_signal → ttn_http_stop).
+ */
+static int stop_running_instance(const char *pid_path)
+{
+    long pid = read_pid_file(pid_path);
+
+    if (pid <= 0) {
+        ttn_logf("Не найден pid-файл '%s' — фоновый сервер не запущен?", pid_path);
+        return 1;
+    }
+
+#if defined(_WIN32)
+    {
+        char name[128];
+        HANDLE ev;
+        HANDLE proc;
+
+        snprintf(name, sizeof(name), "Local\\ttn_web_stop_%ld", pid);
+        ev = OpenEventA(EVENT_MODIFY_STATE, FALSE, name);
+        if (ev) {
+            SetEvent(ev);
+            CloseHandle(ev);
+            ttn_logf("Отправлен сигнал остановки процессу %ld", pid);
+        }
+
+        proc = OpenProcess(SYNCHRONIZE | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                           FALSE, (DWORD)pid);
+        if (!proc) {
+            ttn_logf("Процесс %ld не найден — возможно, уже остановлен", pid);
+            DeleteFileA(pid_path);
+            return 0;
+        }
+
+        /* Ждём мягкой остановки до 10 секунд. */
+        if (WaitForSingleObject(proc, 10000) != WAIT_OBJECT_0) {
+            ttn_logf("Мягкая остановка не удалась — завершаю процесс %ld принудительно", pid);
+            TerminateProcess(proc, 0);
+            WaitForSingleObject(proc, 5000);
+        }
+        CloseHandle(proc);
+        DeleteFileA(pid_path);
+        ttn_logf("Сервер остановлен (pid %ld)", pid);
+        return 0;
+    }
+#else
+    if (kill((pid_t)pid, SIGTERM) != 0) {
+        ttn_logf("Не удалось отправить SIGTERM процессу %ld: %s", pid,
+                 strerror(errno));
+        return 1;
+    }
+    ttn_logf("Отправлен SIGTERM процессу %ld", pid);
+    unlink(pid_path);
+    return 0;
+#endif
+}
+
+/* ---------------------------------------------------------------------- */
+/* Запуск сервера                                                          */
+/* ---------------------------------------------------------------------- */
+
+static int g_pid_written = 0;
+
+static void on_server_ready(void *userdata)
+{
+    const ttn_options_t *o = (const ttn_options_t *)userdata;
+
+    if (o->pid_path[0] && write_pid_file(o->pid_path) == 0) {
+        g_pid_written = 1;
+        ttn_logf("PID-файл: %s", o->pid_path);
+    }
+}
+
+static int run_server(void)
+{
+    ttn_http_server_t srv;
+
+    memset(&srv, 0, sizeof(srv));
+    srv.bind_addr = g_opts.bind_addr;
+    srv.port = g_opts.port;
+    srv.max_body = (size_t)g_opts.max_upload_mb * 1024u * 1024u + 65536u;
+    srv.max_workers = g_opts.workers;
+    srv.recv_timeout_ms = 120000;
+    srv.send_timeout_ms = 300000;
+    srv.handler = handle_connection;
+    srv.userdata = &g_opts;
+    srv.on_ready = on_server_ready;
+#if defined(_WIN32)
+    srv.should_stop = stop_event_signalled;
+    srv.userdata = &g_opts;
+#endif
+
+    if (ttn_http_run(&srv) != 0) {
+        ttn_logf("Не удалось запустить сервер на %s:%d", g_opts.bind_addr, g_opts.port);
+        ttn_logf("Проверьте, не занят ли порт (--port ДРУГОЙ) и права.");
+        return EXIT_FAILURE;
+    }
+
+    if (g_pid_written) {
+#if defined(_WIN32)
+        DeleteFileA(g_opts.pid_path);
+#else
+        unlink(g_opts.pid_path);
+#endif
+        g_pid_written = 0;
+    }
+    ttn_logf("Сервер остановлен.");
+    return EXIT_SUCCESS;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Фоновый режим                                                           */
+/* ---------------------------------------------------------------------- */
+
+#if defined(_WIN32)
+
+/*
+ * Запустить копию себя без консоли (DETACHED_PROCESS) и выйти.
+ * Аргументы передаются как есть, вместо --background подставляется
+ * --daemon-child (чтобы потомок не уходил в фон повторно).
+ */
+static int spawn_background(int argc, char **argv)
+{
+    char exe[1024];
+    char cmdline[8192];
+    size_t used = 0;
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    char exe_dir[1024];
+    long running = read_pid_file(g_opts.pid_path);
+    int i;
+
+    if (is_pid_alive(running)) {
+        ttn_logf("Сервер уже запущен (PID %ld) — второй экземпляр не нужен.", running);
+        ttn_logf("Адрес: http://%s:%d/",
+                 strcmp(g_opts.bind_addr, "0.0.0.0") == 0 ? "127.0.0.1" : g_opts.bind_addr,
+                 g_opts.port);
+        ttn_logf("Остановить: ttn_web.exe --stop");
+        return EXIT_SUCCESS;
+    }
+
+    if (!GetModuleFileNameA(NULL, exe, (DWORD)sizeof(exe))) {
+        ttn_logf("Не удалось определить путь к exe");
+        return EXIT_FAILURE;
+    }
+
+    used += (size_t)snprintf(cmdline + used, sizeof(cmdline) - used, "\"%s\"", exe);
+
+    for (i = 1; i < argc && used + 64 < sizeof(cmdline); i++) {
+        if (strcmp(argv[i], "--background") == 0)
+            continue; /* потомок не должен снова уходить в фон */
+        used += (size_t)snprintf(cmdline + used, sizeof(cmdline) - used,
+                                 " \"%s\"", argv[i]);
+    }
+    if (used + 32 < sizeof(cmdline))
+        snprintf(cmdline + used, sizeof(cmdline) - used, " --daemon-child");
+
+    ttn_exe_dir(exe_dir, sizeof(exe_dir));
+
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+
+    memset(&pi, 0, sizeof(pi));
+    if (!CreateProcessA(NULL, cmdline, NULL, NULL, FALSE,
+                        DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP,
+                        NULL, exe_dir[0] ? exe_dir : NULL, &si, &pi)) {
+        ttn_logf("Не удалось запустить фоновый процесс (код %lu)",
+                 (unsigned long)GetLastError());
+        return EXIT_FAILURE;
+    }
+
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+
+    ttn_logf("Сервер запущен в фоне, PID %lu", (unsigned long)pi.dwProcessId);
+    ttn_logf("Адрес: http://%s:%d/",
+             strcmp(g_opts.bind_addr, "0.0.0.0") == 0 ? "127.0.0.1" : g_opts.bind_addr,
+             g_opts.port);
+    ttn_logf("Лог: %s", g_opts.log_path[0] ? g_opts.log_path : "(не задан)");
+    ttn_logf("Остановить: ttn_web.exe --stop");
+    return EXIT_SUCCESS;
+}
+
+#else /* POSIX: fork + setsid */
+
+/* Возврат из spawn_background: «я потомок, продолжаю как сервер». */
+#define TTN_BG_CHILD_CONTINUE 2
+
+static int spawn_background(int argc, char **argv)
+{
+    pid_t pid;
+
+    (void)argc;
+    (void)argv;
+
+    {
+        long running = read_pid_file(g_opts.pid_path);
+
+        if (is_pid_alive(running)) {
+            printf("Сервер уже запущен (PID %ld) — второй экземпляр не нужен.\n", running);
+            printf("Адрес: http://%s:%d/\n",
+                   strcmp(g_opts.bind_addr, "0.0.0.0") == 0 ? "127.0.0.1"
+                                                             : g_opts.bind_addr,
+                   g_opts.port);
+            printf("Остановить: ttn_web --stop\n");
+            return EXIT_SUCCESS;
+        }
+    }
+
+    pid = fork();
+    if (pid < 0) {
+        fprintf(stderr, "Не удалось создать фоновый процесс: %s\n", strerror(errno));
+        return EXIT_FAILURE;
+    }
+    if (pid > 0) {
+        /* Родитель: сообщаем PID/лог и выходим. */
+        printf("Сервер запущен в фоне, PID %ld\n", (long)pid);
+        printf("Адрес: http://%s:%d/\n",
+               strcmp(g_opts.bind_addr, "0.0.0.0") == 0 ? "127.0.0.1" : g_opts.bind_addr,
+               g_opts.port);
+        if (g_opts.log_path[0])
+            printf("Лог: %s\n", g_opts.log_path);
+        printf("Остановить: ttn_web --stop\n");
+        return EXIT_SUCCESS;
+    }
+
+    /* Потомок: новая сессия, без управляющего терминала. */
+    setsid();
+    return TTN_BG_CHILD_CONTINUE;
+}
+
+#endif
+
+/* ---------------------------------------------------------------------- */
+/* Служба Windows: аргументы для binPath                                   */
+/* ---------------------------------------------------------------------- */
+
+static void build_service_args(char *out, size_t out_len)
+{
+    char cfg[1200];
+    char abs_path[1024];
+    char abs_pid[1024];
+    char abs_log[1024];
+
+    cfg[0] = '\0';
+    if (g_opts.have_config) {
+        /* Служба стартует с рабочим каталогом System32 — пути только абсолютные. */
+        make_absolute(g_opts.config_path, abs_path, sizeof(abs_path));
+        snprintf(cfg, sizeof(cfg), " --config \"%s\"", abs_path);
+    }
+
+    make_absolute(g_opts.pid_path, abs_pid, sizeof(abs_pid));
+    make_absolute(g_opts.log_path, abs_log, sizeof(abs_log));
+
+    snprintf(out, out_len,
+             "--service --service-name \"%s\" --port %d --host %s%s "
+             "--pid-file \"%s\" --log \"%s\"",
+             g_opts.service_name, g_opts.port, g_opts.bind_addr, cfg,
+             abs_pid, abs_log);
+}
+
+static int install_service(void)
+{
+    char args[2600];
+    char err[512];
+    int rc;
+
+    build_service_args(args, sizeof(args));
+    ttn_logf("Параметры службы: ttn_web.exe %s", args);
+    rc = ttn_service_install(g_opts.service_name, TTN_SERVICE_DISPLAY, args, 1);
+    if (rc != 0) {
+        ttn_service_error_text(rc, err, sizeof(err));
+        ttn_logf("Не удалось установить службу: %s", err);
+        if (rc == 5 /* ERROR_ACCESS_DENIED */)
+            ttn_logf("Запустите установку от имени администратора "
+                     "(правый клик → «Запуск от имени администратора»).");
+        return EXIT_FAILURE;
+    }
+
+    ttn_logf("Служба «%s» установлена: автозапуск при загрузке Windows",
+             g_opts.service_name);
+    ttn_logf("Адрес: http://%s:%d/",
+             strcmp(g_opts.bind_addr, "0.0.0.0") == 0 ? "127.0.0.1" : g_opts.bind_addr,
+             g_opts.port);
+#if defined(_WIN32)
+    ttn_logf("Лог: %s", g_opts.log_path);
+#endif
+    ttn_logf("Управление: services.msc, или: sc query %s / sc stop %s",
+             g_opts.service_name, g_opts.service_name);
+    return EXIT_SUCCESS;
+}
+
+static int uninstall_service(void)
+{
+    char err[512];
+    int rc = ttn_service_uninstall(g_opts.service_name);
+
+    if (rc != 0) {
+        ttn_service_error_text(rc, err, sizeof(err));
+        ttn_logf("Не удалось удалить службу: %s", err);
+        if (rc == 5)
+            ttn_logf("Нужны права администратора.");
+        return EXIT_FAILURE;
+    }
+    ttn_logf("Служба «%s» остановлена и удалена.", g_opts.service_name);
+    return EXIT_SUCCESS;
+}
+
+static int show_service_status(void)
+{
+    int exists = ttn_service_exists(g_opts.service_name);
+
+    if (exists == 1) {
+        ttn_logf("Служба «%s» установлена. Состояние: sc query %s",
+                 g_opts.service_name, g_opts.service_name);
+        return EXIT_SUCCESS;
+    }
+    if (exists == 0) {
+        ttn_logf("Служба «%s» не установлена.", g_opts.service_name);
+        return EXIT_FAILURE;
+    }
+    ttn_logf("Не удалось опросить SCM (нужны права администратора?).");
+    return EXIT_FAILURE;
+}
+
+/* ---------------------------------------------------------------------- */
+/* main                                                                    */
+/* ---------------------------------------------------------------------- */
 
 int main(int argc, char **argv)
 {
-    ttn_http_server_t srv;
     const char *config_path = NULL;
-    int workers = 4;
-    int do_open = 0;
     int port_from_arg = 0;
     int i;
+    int rc;
 
     ttn_console_init();
+    memset(&g_opts, 0, sizeof(g_opts));
     g_cfg_loaded = 0;
     memset(&g_cfg, 0, sizeof(g_cfg));
 
+    g_opts.port = TTN_WEB_DEF_PORT;
+    snprintf(g_opts.bind_addr, sizeof(g_opts.bind_addr), "0.0.0.0");
+    g_opts.max_upload_mb = TTN_WEB_DEF_UPLOAD_MB;
+    g_opts.workers = 4;
+    snprintf(g_opts.service_name, sizeof(g_opts.service_name),
+             TTN_SERVICE_NAME_DEFAULT);
+
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
+        const char *next = (i + 1 < argc) ? argv[i + 1] : NULL;
 
         if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
             print_usage(argv[0]);
@@ -628,19 +1169,47 @@ int main(int argc, char **argv)
         } else if (strcmp(arg, "--version") == 0 || strcmp(arg, "-V") == 0) {
             printf("ttn_web %s (TTN web filler)\n", TTN_WEB_VERSION);
             return EXIT_SUCCESS;
-        } else if (strcmp(arg, "--port") == 0 && i + 1 < argc) {
-            g_port = atoi(argv[++i]);
+        } else if (strcmp(arg, "--port") == 0 && next) {
+            g_opts.port = atoi(next);
             port_from_arg = 1;
-        } else if (strcmp(arg, "--host") == 0 && i + 1 < argc) {
-            snprintf(g_bind_addr, sizeof(g_bind_addr), "%s", argv[++i]);
-        } else if (strcmp(arg, "--config") == 0 && i + 1 < argc) {
-            config_path = argv[++i];
-        } else if (strcmp(arg, "--max-upload") == 0 && i + 1 < argc) {
-            g_max_upload_mb = atoi(argv[++i]);
-        } else if (strcmp(arg, "--workers") == 0 && i + 1 < argc) {
-            workers = atoi(argv[++i]);
+            i++;
+        } else if (strcmp(arg, "--host") == 0 && next) {
+            snprintf(g_opts.bind_addr, sizeof(g_opts.bind_addr), "%s", next);
+            i++;
+        } else if (strcmp(arg, "--config") == 0 && next) {
+            config_path = next;
+            i++;
+        } else if (strcmp(arg, "--max-upload") == 0 && next) {
+            g_opts.max_upload_mb = atoi(next);
+            i++;
+        } else if (strcmp(arg, "--workers") == 0 && next) {
+            g_opts.workers = atoi(next);
+            i++;
+        } else if (strcmp(arg, "--log") == 0 && next) {
+            snprintf(g_opts.log_path, sizeof(g_opts.log_path), "%s", next);
+            i++;
+        } else if (strcmp(arg, "--pid-file") == 0 && next) {
+            snprintf(g_opts.pid_path, sizeof(g_opts.pid_path), "%s", next);
+            i++;
+        } else if (strcmp(arg, "--service-name") == 0 && next) {
+            snprintf(g_opts.service_name, sizeof(g_opts.service_name), "%s", next);
+            i++;
         } else if (strcmp(arg, "--open") == 0) {
-            do_open = 1;
+            g_opts.do_open = 1;
+        } else if (strcmp(arg, "--background") == 0) {
+            g_opts.background = 1;
+        } else if (strcmp(arg, "--daemon-child") == 0) {
+            g_opts.daemon_child = 1;
+        } else if (strcmp(arg, "--service") == 0) {
+            g_opts.service = 1;
+        } else if (strcmp(arg, "--install-service") == 0) {
+            g_opts.install_service = 1;
+        } else if (strcmp(arg, "--uninstall-service") == 0) {
+            g_opts.uninstall_service = 1;
+        } else if (strcmp(arg, "--service-status") == 0) {
+            g_opts.show_status = 1;
+        } else if (strcmp(arg, "--stop") == 0) {
+            g_opts.stop = 1;
         } else {
             fprintf(stderr, "Неизвестный аргумент: %s\n\n", arg);
             print_usage(argv[0]);
@@ -648,76 +1217,141 @@ int main(int argc, char **argv)
         }
     }
 
-    if (g_port <= 0 || g_port > 65535) {
-        fprintf(stderr, "Некорректный порт: %d\n", g_port);
-        return EXIT_FAILURE;
+    if (config_path) {
+        snprintf(g_opts.config_path, sizeof(g_opts.config_path), "%s", config_path);
+        g_opts.have_config = 1;
     }
-    if (g_max_upload_mb <= 0 || g_max_upload_mb > 1024) {
-        fprintf(stderr, "Некорректный --max-upload: %d МБ\n", g_max_upload_mb);
-        return EXIT_FAILURE;
-    }
-    if (workers <= 0 || workers > 64)
-        workers = 4;
 
-    /* Переменная окружения PORT — удобно для хостинга/контейнеров.
-     * Явный --port всегда важнее. */
+    /* Переменная окружения PORT (хостинг/контейнеры); явный --port важнее. */
     if (!port_from_arg) {
         const char *env_port = getenv("PORT");
         if (env_port && env_port[0]) {
             int p = atoi(env_port);
             if (p > 0 && p <= 65535)
-                g_port = p;
+                g_opts.port = p;
         }
     }
 
-    if (config_path) {
-        if (parse_ini(config_path, &g_cfg) == 0) {
-            g_cfg_loaded = 1;
-            printf("Конфигурация: %s (%d полей)\n", config_path, g_cfg.count);
-        } else {
-            fprintf(stderr, "Внимание: не удалось прочитать '%s', "
-                            "значения по умолчанию не загружены\n", config_path);
+    if (g_opts.port <= 0 || g_opts.port > 65535) {
+        fprintf(stderr, "Некорректный порт: %d\n", g_opts.port);
+        return EXIT_FAILURE;
+    }
+    if (g_opts.max_upload_mb <= 0 || g_opts.max_upload_mb > 1024) {
+        fprintf(stderr, "Некорректный --max-upload: %d МБ\n", g_opts.max_upload_mb);
+        return EXIT_FAILURE;
+    }
+    if (g_opts.workers <= 0 || g_opts.workers > 64)
+        g_opts.workers = 4;
+
+    resolve_paths(&g_opts);
+
+    /* ---- фоновый запуск: порождаем копию без консоли и выходим ---- */
+    if (g_opts.background) {
+        rc = spawn_background(argc, argv);
+#if !defined(_WIN32)
+        if (rc == TTN_BG_CHILD_CONTINUE) {
+            /* Мы — потомок: дальше работаем как обычный сервер, но без консоли. */
+            g_opts.background = 0;
+            g_opts.daemon_child = 1;
+        } else
+#endif
+        {
+            return rc;
         }
-    } else {
-        load_default_config();
+    }
+
+    /* ---- лог в файл (служба/фон) ---- */
+    if (g_opts.log_path[0])
+        ttn_log_open(g_opts.log_path);
+
+    /* ---- остановка фонового экземпляра ---- */
+    if (g_opts.stop) {
+        return stop_running_instance(g_opts.pid_path) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+    /* ---- служба Windows ---- */
+    if (g_opts.install_service) {
+        if (ttn_service_supported() != 0) {
+            fprintf(stderr, "Установка службы поддерживается только в Windows.\n");
+            return EXIT_FAILURE;
+        }
+        return install_service();
+    }
+    if (g_opts.uninstall_service) {
+        if (ttn_service_supported() != 0) {
+            fprintf(stderr, "Удаление службы поддерживается только в Windows.\n");
+            return EXIT_FAILURE;
+        }
+        return uninstall_service();
+    }
+    if (g_opts.show_status) {
+        if (ttn_service_supported() != 0) {
+            fprintf(stderr, "Состояние службы доступно только в Windows.\n");
+            return EXIT_FAILURE;
+        }
+        return show_service_status();
+    }
+    if (g_opts.service) {
+        if (ttn_service_supported() != 0) {
+            fprintf(stderr, "Режим --service поддерживается только в Windows.\n");
+            return EXIT_FAILURE;
+        }
+        rc = ttn_service_dispatch(run_server);
+#if defined(_WIN32)
+        if (rc == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT)
+            ttn_logf("Запуск не из SCM: используйте --install-service "
+                     "или обычный запуск без --service");
+#endif
+        if (rc != 0)
+            ttn_logf("Служба завершилась с кодом %d", rc);
+        return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+    /* ---- обычный запуск ---- */
+#if defined(_WIN32)
+    if (g_opts.daemon_child || g_opts.service)
+        stop_event_create();
+#endif
+
+    {
+        ttn_config_t *cfg = &g_cfg;
+
+        if (g_opts.have_config) {
+            if (parse_ini(g_opts.config_path, cfg) == 0) {
+                g_cfg_loaded = 1;
+                ttn_logf("Конфигурация: %s (%d полей)", g_opts.config_path, cfg->count);
+            } else {
+                ttn_logf("Внимание: не удалось прочитать '%s', "
+                         "значения по умолчанию не загружены", g_opts.config_path);
+            }
+        } else {
+            ttn_logf("Конфигурация не найдена — поля пустые "
+                     "(укажите --config settings.ini)");
+        }
+    }
+
+    if (!g_opts.daemon_child && !g_opts.service) {
+        ttn_logf("ТТН веб-сервер %s", TTN_WEB_VERSION);
+        ttn_logf("Адрес: http://%s:%d/",
+                 strcmp(g_opts.bind_addr, "0.0.0.0") == 0 ? "127.0.0.1" : g_opts.bind_addr,
+                 g_opts.port);
+        ttn_logf("Лимит: %d МБ, одновременных обработок: %d",
+                 g_opts.max_upload_mb, g_opts.workers);
+        ttn_logf("Остановка: Ctrl+C");
+        if (g_opts.log_path[0])
+            ttn_logf("Лог: %s", g_opts.log_path);
     }
 
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
 
-    printf("\n");
-    printf("  ТТН веб-сервер %s\n", TTN_WEB_VERSION);
-    printf("  Адрес:   http://%s:%d/\n",
-           strcmp(g_bind_addr, "0.0.0.0") == 0 ? "127.0.0.1" : g_bind_addr, g_port);
-    printf("  Лимит:   %d МБ, одновременных обработок: %d\n", g_max_upload_mb, workers);
-    printf("  Стоп:    Ctrl+C\n\n");
-    fflush(stdout);
-
-    if (do_open) {
+    if (g_opts.do_open && !g_opts.service) {
         char url[128];
         snprintf(url, sizeof(url), "http://%s:%d/",
-                 strcmp(g_bind_addr, "0.0.0.0") == 0 ? "127.0.0.1" : g_bind_addr,
-                 g_port);
+                 strcmp(g_opts.bind_addr, "0.0.0.0") == 0 ? "127.0.0.1" : g_opts.bind_addr,
+                 g_opts.port);
         open_browser(url);
     }
 
-    memset(&srv, 0, sizeof(srv));
-    srv.bind_addr = g_bind_addr;
-    srv.port = g_port;
-    srv.max_body = (size_t)g_max_upload_mb * 1024u * 1024u + 65536u;
-    srv.max_workers = workers;
-    srv.recv_timeout_ms = 120000;
-    srv.send_timeout_ms = 300000;
-    srv.handler = handle_connection;
-    srv.userdata = NULL;
-
-    if (ttn_http_run(&srv) != 0) {
-        fprintf(stderr, "\nНе удалось запустить сервер на %s:%d\n",
-                g_bind_addr, g_port);
-        fprintf(stderr, "Проверьте, не занят ли порт (--port ДРУГОЙ) и права.\n");
-        return EXIT_FAILURE;
-    }
-
-    printf("Сервер остановлен.\n");
-    return EXIT_SUCCESS;
+    return run_server();
 }

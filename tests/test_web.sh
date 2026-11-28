@@ -195,6 +195,53 @@ kill "$PID2" 2>/dev/null
 wait "$PID2" 2>/dev/null
 PID2=""
 
+printf '\n[10] Фоновый режим и --stop\n'
+BG_PORT="$((PORT + 2))"
+BG_PID_FILE="$TMPDIR_TEST/bg.pid"
+BG_LOG="$TMPDIR_TEST/bg.log"
+"$BIN" --background --port "$BG_PORT" --config "$TMPDIR_TEST/settings.ini" \
+       --pid-file "$BG_PID_FILE" --log "$BG_LOG" > "$TMPDIR_TEST/bg_start.txt" 2>&1
+bg_rc=$?
+i=0
+bg_ok=0
+while [ "$i" -lt 60 ]; do
+    if curl -s -m 1 -o /dev/null "http://127.0.0.1:$BG_PORT/healthz" 2>/dev/null; then
+        bg_ok=1
+        break
+    fi
+    i=$((i + 1))
+    sleep 0.1
+done
+check "[ $bg_rc -eq 0 ]" "запуск в фоне вернул 0"
+check "[ $bg_ok -eq 1 ]" "фоновый сервер отвечает на /healthz"
+check "[ -s '$BG_PID_FILE' ]" "создан pid-файл"
+check "[ -f '$BG_LOG' ]" "создан файл лога"
+
+# Повторный запуск не должен плодить второй экземпляр.
+"$BIN" --background --port "$BG_PORT" --config "$TMPDIR_TEST/settings.ini" \
+       --pid-file "$BG_PID_FILE" --log "$BG_LOG" > "$TMPDIR_TEST/bg_second.txt" 2>&1
+check "grep -qi 'уже запущен' '$TMPDIR_TEST/bg_second.txt'" "повторный запуск распознаёт работающий сервер"
+
+code=$(curl -s -o /dev/null -w '%{http_code}' -F "file=@$FIXTURE" -F "car=BG" \
+    "http://127.0.0.1:$BG_PORT/process")
+check "[ \"$code\" = 200 ]" "фоновый сервер обрабатывает PDF (получено: $code)"
+
+"$BIN" --stop --pid-file "$BG_PID_FILE" > "$TMPDIR_TEST/bg_stop.txt" 2>&1
+stop_rc=$?
+i=0
+stopped=0
+while [ "$i" -lt 60 ]; do
+    if ! curl -s -m 1 -o /dev/null "http://127.0.0.1:$BG_PORT/healthz" 2>/dev/null; then
+        stopped=1
+        break
+    fi
+    i=$((i + 1))
+    sleep 0.1
+done
+check "[ $stop_rc -eq 0 ]" "--stop вернул 0"
+check "[ $stopped -eq 1 ]" "фоновый сервер остановлен по --stop"
+check "[ ! -f '$BG_PID_FILE' ]" "pid-файл удалён после остановки"
+
 # --- Итог ------------------------------------------------------------------
 
 printf '\n'

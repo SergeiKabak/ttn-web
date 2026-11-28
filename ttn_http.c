@@ -665,11 +665,10 @@ static void connection_loop(ttn_http_conn_t *conn, http_server_state_t *state)
     if (!conn->responded)
         ttn_http_send_text(conn, 500, "Внутренняя ошибка: обработчик не ответил\n");
 
-    printf("%s %s %s -> %d (%lu B, %lld ms)\n",
-           conn->peer, req.method, req.path,
-           conn->status, (unsigned long)conn->bytes_sent,
-           ttn_now_ms() - started);
-    fflush(stdout);
+    ttn_logf("%s %s %s -> %d (%lu B, %lld ms)",
+             conn->peer, req.method, req.path,
+             conn->status, (unsigned long)conn->bytes_sent,
+             ttn_now_ms() - started);
 
     free(req.body);
 }
@@ -714,7 +713,7 @@ int ttn_http_run(ttn_http_server_t *srv)
 
     state = (http_server_state_t *)calloc(1, sizeof(*state));
     if (!state) {
-        fprintf(stderr, "http: не хватило памяти\n");
+        ttn_logf("http: не хватило памяти");
         return -1;
     }
     state->cfg = *srv;
@@ -729,15 +728,15 @@ int ttn_http_run(ttn_http_server_t *srv)
         state->cfg.send_timeout_ms = 120000;
 
     if (ttn_net_init() != 0) {
-        fprintf(stderr, "http: не удалось инициализировать сокеты\n");
+        ttn_logf("http: не удалось инициализировать сокеты");
         free(state);
         return -1;
     }
 
     lsock = socket(AF_INET, SOCK_STREAM, 0);
     if (lsock == TTN_INVALID_SOCKET) {
-        fprintf(stderr, "http: socket() не удался: %s\n",
-                ttn_sock_error_text(ttn_sock_last_error()));
+        ttn_logf("http: socket() не удался: %s",
+                 ttn_sock_error_text(ttn_sock_last_error()));
         ttn_net_cleanup();
         free(state);
         return -1;
@@ -760,7 +759,7 @@ int ttn_http_run(ttn_http_server_t *srv)
     } else {
         addr.sin_addr.s_addr = inet_addr(state->cfg.bind_addr);
         if ((unsigned long)addr.sin_addr.s_addr == 0xFFFFFFFFUL) {
-            fprintf(stderr, "http: некорректный адрес '%s'\n", state->cfg.bind_addr);
+            ttn_logf("http: некорректный адрес '%s'", state->cfg.bind_addr);
             ttn_sock_close(lsock);
             ttn_net_cleanup();
             free(state);
@@ -769,8 +768,8 @@ int ttn_http_run(ttn_http_server_t *srv)
     }
 
     if (bind(lsock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
-        fprintf(stderr, "http: не удалось занять порт %d: %s\n", state->cfg.port,
-                ttn_sock_error_text(ttn_sock_last_error()));
+        ttn_logf("http: не удалось занять порт %d: %s", state->cfg.port,
+                 ttn_sock_error_text(ttn_sock_last_error()));
         ttn_sock_close(lsock);
         ttn_net_cleanup();
         free(state);
@@ -778,8 +777,8 @@ int ttn_http_run(ttn_http_server_t *srv)
     }
 
     if (listen(lsock, 64) != 0) {
-        fprintf(stderr, "http: listen() не удался: %s\n",
-                ttn_sock_error_text(ttn_sock_last_error()));
+        ttn_logf("http: listen() не удался: %s",
+                 ttn_sock_error_text(ttn_sock_last_error()));
         ttn_sock_close(lsock);
         ttn_net_cleanup();
         free(state);
@@ -788,7 +787,11 @@ int ttn_http_run(ttn_http_server_t *srv)
 
     state->listen_sock = lsock;
 
-    while (!g_http_stop) {
+    if (state->cfg.on_ready)
+        state->cfg.on_ready(state->cfg.userdata);
+
+    while (!g_http_stop &&
+           !(state->cfg.should_stop && state->cfg.should_stop(state->cfg.userdata))) {
         fd_set readfds;
         struct timeval tv;
         struct sockaddr_in peer_addr;

@@ -205,6 +205,23 @@ curl -H "Content-Type: application/pdf" --data-binary @ttn.pdf \
 Ключи полей формы: `car`, `driver`, `released_by`, `handed_by`,
 `accepted_by` (принимаются и русские имена полей).
 
+Режимы запуска:
+
+```bash
+./ttn_web --port 8080                     # передний план (консоль)
+./ttn_web --background --port 8080        # в фоне, лог в ttn_web.log
+./ttn_web --stop                          # остановить фоновый экземпляр
+```
+
+Windows-служба с автозапуском (только Windows, из-под администратора):
+
+```bat
+ttn_web.exe --install-service --port 8080
+ttn_web.exe --uninstall-service
+```
+
+Подробнее — [WINDOWS7.md](WINDOWS7.md).
+
 ## Тесты
 
 ```bash

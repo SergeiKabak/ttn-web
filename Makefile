@@ -38,7 +38,7 @@ TEST_PDF ?= tests/fixtures/ttn.pdf
 CORE_SRCS = ttn_pdf.c ttn_config.c ttn_compat.c
 CORE_HDRS = ttn_pdf.h ttn_config.h ttn_compat.h
 CLI_SRCS  = ttn_add_field.c $(CORE_SRCS)
-WEB_SRCS  = ttn_web.c ttn_http.c ttn_multipart.c $(CORE_SRCS)
+WEB_SRCS  = ttn_web.c ttn_http.c ttn_multipart.c ttn_service_win.c $(CORE_SRCS)
 
 TARGET     = ttn_add_field
 WEB_TARGET = ttn_web
@@ -55,7 +55,7 @@ $(TARGET): $(CLI_SRCS) $(CORE_HDRS)
 	$(CC) $(ALL_CFLAGS) -o $@ $(CLI_SRCS) -L"$(MUPDF_LIB)" $(ALL_LDLIBS)
 	@sh tools/fix_macos_dylib.sh $@ "$(MUPDF_LIB)" || true
 
-$(WEB_TARGET): $(WEB_SRCS) $(CORE_HDRS) ttn_http.h ttn_multipart.h ttn_web_html.h
+$(WEB_TARGET): $(WEB_SRCS) $(CORE_HDRS) ttn_http.h ttn_multipart.h ttn_service.h ttn_web_html.h
 	$(CC) $(ALL_CFLAGS) -o $@ $(WEB_SRCS) -L"$(MUPDF_LIB)" $(ALL_LDLIBS)
 	@sh tools/fix_macos_dylib.sh $@ "$(MUPDF_LIB)" || true
 

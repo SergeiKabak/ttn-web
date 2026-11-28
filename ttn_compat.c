@@ -7,7 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdarg.h>
 #include <time.h>
+
+#if defined(_WIN32)
+#include <io.h>
+#include <fcntl.h>
+#endif
 
 /* ======================================================================= */
 /* Сеть                                                                    */
@@ -371,6 +377,54 @@ long long ttn_now_ms(void)
     return (long long)GetTickCount64();
 }
 
+/* ---- Логирование (Windows) ---- */
+
+static FILE *g_log_file = NULL;
+static char g_log_path[1024] = "";
+
+int ttn_log_open(const char *path)
+{
+    FILE *fp;
+
+    ttn_log_close();
+    if (!path || !path[0])
+        return -1;
+
+    fp = ttn_fopen_utf8(path, "a");
+    if (!fp)
+        return -1;
+
+    g_log_file = fp;
+    snprintf(g_log_path, sizeof(g_log_path), "%s", path);
+
+    /* Перенаправляем stdout/stderr: туда пишут MuPDF и остальной код. */
+    _dup2(_fileno(fp), _fileno(stdout));
+    _dup2(_fileno(fp), _fileno(stderr));
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    setvbuf(stderr, NULL, _IOLBF, 0);
+    return 0;
+}
+
+void ttn_log_close(void)
+{
+    if (g_log_file) {
+        fflush(g_log_file);
+        fclose(g_log_file);
+        g_log_file = NULL;
+    }
+    g_log_path[0] = '\0';
+}
+
+int ttn_log_is_file(void)
+{
+    return g_log_file != NULL;
+}
+
+const char *ttn_log_path(void)
+{
+    return g_log_path;
+}
+
 void ttn_exe_dir(char *buf, size_t buf_len)
 {
     wchar_t wpath[1024];
@@ -427,6 +481,55 @@ long long ttn_now_ms(void)
     return (long long)ts.tv_sec * 1000LL;
 }
 
+/* ---- Логирование (POSIX) ---- */
+
+static FILE *g_log_file = NULL;
+static char g_log_path[1024] = "";
+
+int ttn_log_open(const char *path)
+{
+    FILE *fp;
+
+    ttn_log_close();
+    if (!path || !path[0])
+        return -1;
+
+    fp = ttn_fopen_utf8(path, "a");
+    if (!fp)
+        return -1;
+
+    g_log_file = fp;
+    snprintf(g_log_path, sizeof(g_log_path), "%s", path);
+
+    fflush(stdout);
+    fflush(stderr);
+    dup2(fileno(fp), fileno(stdout));
+    dup2(fileno(fp), fileno(stderr));
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    setvbuf(stderr, NULL, _IOLBF, 0);
+    return 0;
+}
+
+void ttn_log_close(void)
+{
+    if (g_log_file) {
+        fflush(g_log_file);
+        fclose(g_log_file);
+        g_log_file = NULL;
+    }
+    g_log_path[0] = '\0';
+}
+
+int ttn_log_is_file(void)
+{
+    return g_log_file != NULL;
+}
+
+const char *ttn_log_path(void)
+{
+    return g_log_path;
+}
+
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
@@ -465,3 +568,36 @@ void ttn_exe_dir(char *buf, size_t buf_len)
 }
 
 #endif /* _WIN32 */
+
+/* ---------------------------------------------------------------------- */
+/* Логирование: метка времени + запись в файл или консоль                  */
+/* ---------------------------------------------------------------------- */
+
+void ttn_logf(const char *fmt, ...)
+{
+    char stamp[32];
+    time_t now = time(NULL);
+    struct tm tmv;
+    va_list ap;
+
+    stamp[0] = '\0';
+#if defined(_WIN32)
+    {
+        struct tm *lt = localtime(&now);
+        if (lt) {
+            tmv = *lt;
+            strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
+        }
+    }
+#else
+    if (localtime_r(&now, &tmv))
+        strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
+#endif
+
+    fprintf(stdout, "[%s] ", stamp);
+    va_start(ap, fmt);
+    vfprintf(stdout, fmt, ap);
+    va_end(ap);
+    fputc('\n', stdout);
+    fflush(stdout);
+}

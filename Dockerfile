@@ -49,7 +49,8 @@ COPY --from=mupdf-builder /usr/local/lib /usr/local/lib
 WORKDIR /app
 COPY ttn_add_field.c ttn_pdf.c ttn_pdf.h ttn_config.c ttn_config.h \
      ttn_compat.c ttn_compat.h ttn_web.c ttn_http.c ttn_http.h \
-     ttn_multipart.c ttn_multipart.h ttn_web_html.h ./
+     ttn_multipart.c ttn_multipart.h ttn_service_win.c ttn_service.h \
+     ttn_web_html.h ./
 
 # Статическая линковка: runtime-образ не нуждается в библиотеках MuPDF.
 RUN cc -std=c11 -Wall -Wextra -O2 -I/usr/local/include \
@@ -57,7 +58,8 @@ RUN cc -std=c11 -Wall -Wextra -O2 -I/usr/local/include \
        -L/usr/local/lib -lmupdf -lmupdf-third \
        -static -s -Wl,--gc-sections -lm -lpthread -ldl -lz -lcrypto \
     && cc -std=c11 -Wall -Wextra -O2 -I/usr/local/include \
-       -o ttn_web ttn_web.c ttn_http.c ttn_multipart.c ttn_pdf.c ttn_config.c ttn_compat.c \
+       -o ttn_web ttn_web.c ttn_http.c ttn_multipart.c ttn_service_win.c \
+          ttn_pdf.c ttn_config.c ttn_compat.c \
        -L/usr/local/lib -lmupdf -lmupdf-third \
        -static -s -Wl,--gc-sections -lm -lpthread -ldl -lz -lcrypto \
     && test -x ttn_add_field && test -x ttn_web && ls -lh ttn_add_field ttn_web

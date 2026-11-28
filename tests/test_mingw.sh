@@ -65,8 +65,8 @@ for CC in $COMPILERS; do
         ( cd "$OUT" && $CC -std=c11 -Wall -Wextra -O2 $WIN_DEFS \
               -I"$MUPDF_INC" -I"$ROOT" -c \
               "$ROOT/ttn_web.c" "$ROOT/ttn_http.c" "$ROOT/ttn_multipart.c" \
-              "$ROOT/ttn_pdf.c" "$ROOT/ttn_config.c" "$ROOT/ttn_compat.c" \
-              "$ROOT/ttn_add_field.c" ) 2>"$OUT/compile.log"
+              "$ROOT/ttn_service_win.c" "$ROOT/ttn_pdf.c" "$ROOT/ttn_config.c" \
+              "$ROOT/ttn_compat.c" "$ROOT/ttn_add_field.c" ) 2>"$OUT/compile.log"
         if [ $? -eq 0 ]; then
             ok "все исходники компилируются под Windows (заголовки MuPDF: да)"
         else
@@ -105,8 +105,9 @@ STUB_EXE="$OUT/ttn_web_stub.exe"
 if $CC_ANY -std=c11 -O2 $WIN_DEFS -I"$ROOT" -static -static-libgcc \
         -o "$STUB_EXE" \
         "$ROOT/ttn_web.c" "$ROOT/ttn_http.c" "$ROOT/ttn_multipart.c" \
-        "$ROOT/ttn_config.c" "$ROOT/ttn_compat.c" "$ROOT/tests/stub_ttn_pdf.c" \
-        -lws2_32 2>"$OUT/link.log"; then
+        "$ROOT/ttn_service_win.c" "$ROOT/ttn_config.c" "$ROOT/ttn_compat.c" \
+        "$ROOT/tests/stub_ttn_pdf.c" \
+        -lws2_32 -lshell32 2>"$OUT/link.log"; then
     ok "ttn_web.exe собран ($(wc -c < "$STUB_EXE" | tr -d ' ') байт)"
 else
     bad "линковка exe не удалась"
@@ -203,6 +204,77 @@ INI
 
         kill "$WINEPID" 2>/dev/null
         wait "$WINEPID" 2>/dev/null
+    fi
+
+    # --- фоновый режим и --stop на Windows ABI ---
+    printf '\n[wine] фоновый режим и --stop\n'
+    BG_PORT="$((PORT + 1))"
+    BG_DIR="$OUT/bg"
+    mkdir -p "$BG_DIR"
+    cp "$STUB_EXE" "$BG_DIR/ttn_web.exe"
+    BG_PIDREG="Z:$(printf '%s' "$BG_DIR/ttn_web.pid" | tr '/' '\\')"
+
+    ( cd "$BG_DIR" && WINEDEBUG=-all wine ./ttn_web.exe --background \
+        --port "$BG_PORT" --pid-file "$BG_PIDREG" > "$BG_DIR/start.log" 2>&1 )
+
+    bg_ok=0
+    i=0
+    while [ "$i" -lt 200 ]; do
+        if curl -s -m 1 -o /dev/null "http://127.0.0.1:$BG_PORT/healthz" 2>/dev/null; then
+            bg_ok=1
+            break
+        fi
+        i=$((i + 1))
+        sleep 0.1
+    done
+    [ "$bg_ok" -eq 1 ] && ok "фоновый процесс поднял HTTP-сервер" \
+                       || { bad "фоновый процесс не отвечает"; tail -5 "$BG_DIR/start.log"; }
+    [ -s "$BG_DIR/ttn_web.pid" ] && ok "создан pid-файл" || bad "нет pid-файла"
+
+    ( cd "$BG_DIR" && WINEDEBUG=-all wine ./ttn_web.exe --stop \
+        --pid-file "$BG_PIDREG" > "$BG_DIR/stop.log" 2>&1 )
+
+    stopped=0
+    i=0
+    while [ "$i" -lt 200 ]; do
+        if ! curl -s -m 1 -o /dev/null "http://127.0.0.1:$BG_PORT/healthz" 2>/dev/null; then
+            stopped=1
+            break
+        fi
+        i=$((i + 1))
+        sleep 0.1
+    done
+    [ "$stopped" -eq 1 ] && ok "--stop остановил фоновый процесс" \
+                         || { bad "--stop не остановил процесс"; tail -5 "$BG_DIR/stop.log"; }
+
+    # --- служба Windows (best-effort: не все версии wine умеют SCM) ---
+    printf '\n[wine] служба Windows (SCM)\n'
+    SVC_PORT="$((PORT + 2))"
+    if ( cd "$BG_DIR" && WINEDEBUG=-all wine ./ttn_web.exe --install-service \
+            --port "$SVC_PORT" > "$BG_DIR/svc_install.log" 2>&1 ); then
+        ok "служба установлена (--install-service)"
+        svc_ok=0
+        i=0
+        while [ "$i" -lt 300 ]; do
+            if curl -s -m 1 -o /dev/null "http://127.0.0.1:$SVC_PORT/healthz" 2>/dev/null; then
+                svc_ok=1
+                break
+            fi
+            i=$((i + 1))
+            sleep 0.1
+        done
+        if [ "$svc_ok" -eq 1 ]; then
+            ok "служба принимает HTTP-запросы"
+        else
+            skip "wine не запустил службу (SCM wine ограничен)"
+        fi
+        ( cd "$BG_DIR" && WINEDEBUG=-all wine ./ttn_web.exe --uninstall-service \
+            > "$BG_DIR/svc_uninstall.log" 2>&1 ) \
+            && ok "служба удалена (--uninstall-service)" \
+            || bad "не удалось удалить службу"
+    else
+        skip "wine не поддерживает установку служб (SCM)"
+        tail -3 "$BG_DIR/svc_install.log" 2>/dev/null
     fi
 fi
 
