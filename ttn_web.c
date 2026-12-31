@@ -1317,26 +1317,10 @@ int main(int argc, char **argv)
         }
         return show_service_status();
     }
-    if (g_opts.service) {
-        if (ttn_service_supported() != 0) {
-            fprintf(stderr, "Режим --service поддерживается только в Windows.\n");
-            return EXIT_FAILURE;
-        }
-        rc = ttn_service_dispatch(run_server, g_opts.service_name);
+    /* Конфигурация и событие мягкой остановки нужны и обычному запуску,
+     * и службе Windows. */
 #if defined(_WIN32)
-        if (rc == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT)
-            ttn_logf("Запуск не из SCM: используйте --install-service "
-                     "или обычный запуск без --service");
-#endif
-        if (rc != 0)
-            ttn_logf("Служба завершилась с кодом %d", rc);
-        return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
-    }
-
-    /* ---- обычный запуск ---- */
-#if defined(_WIN32)
-    if (g_opts.daemon_child || g_opts.service)
-        stop_event_create();
+    stop_event_create();
 #endif
 
     {
@@ -1355,6 +1339,24 @@ int main(int argc, char **argv)
                      "(укажите --config settings.ini)");
         }
     }
+
+    if (g_opts.service) {
+        if (ttn_service_supported() != 0) {
+            fprintf(stderr, "Режим --service поддерживается только в Windows.\n");
+            return EXIT_FAILURE;
+        }
+        rc = ttn_service_dispatch(run_server, g_opts.service_name);
+#if defined(_WIN32)
+        if (rc == ERROR_FAILED_SERVICE_CONTROLLER_CONNECT)
+            ttn_logf("Запуск не из SCM: используйте --install-service "
+                     "или обычный запуск без --service");
+#endif
+        if (rc != 0)
+            ttn_logf("Служба завершилась с кодом %d", rc);
+        return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
+    /* ---- обычный запуск ---- */
 
     if (!g_opts.daemon_child && !g_opts.service) {
         ttn_logf("ТТН веб-сервер %s", TTN_WEB_VERSION);

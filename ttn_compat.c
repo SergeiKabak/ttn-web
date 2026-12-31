@@ -261,8 +261,8 @@ int ttn_thread_start_detached(void (*fn)(void *), void *arg)
     args->fn = fn;
     args->arg = arg;
 
-    /* 256 КБ стека достаточно: рекурсии в обработчике нет. */
-    h = CreateThread(NULL, 256 * 1024, ttn_thread_trampoline, args, 0, NULL);
+    /* MuPDF в рабочем потоке требует запаса по стеку. */
+    h = CreateThread(NULL, 1024 * 1024, ttn_thread_trampoline, args, 0, NULL);
     if (h == NULL) {
         free(args);
         return -1;
@@ -299,7 +299,7 @@ int ttn_thread_start_detached(void (*fn)(void *), void *arg)
         return -1;
     }
     pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, 512 * 1024);
+    pthread_attr_setstacksize(&attr, 1024 * 1024);
 
     rc = pthread_create(&tid, &attr, ttn_thread_trampoline, args);
     pthread_attr_destroy(&attr);
@@ -429,6 +429,7 @@ void ttn_exe_dir(char *buf, size_t buf_len)
 {
     wchar_t wpath[1024];
     DWORD n;
+    int written;
 
     if (!buf || buf_len == 0)
         return;
@@ -444,10 +445,13 @@ void ttn_exe_dir(char *buf, size_t buf_len)
     if (n > 0)
         n--; /* убираем сам разделитель */
 
-    if (WideCharToMultiByte(CP_UTF8, 0, wpath, (int)n, buf, (int)buf_len - 1, NULL, NULL) <= 0)
+    /* WideCharToMultiByte с явной длиной не добавляет завершающий ноль. */
+    written = WideCharToMultiByte(CP_UTF8, 0, wpath, (int)n, buf,
+                                  (int)buf_len - 1, NULL, NULL);
+    if (written <= 0)
         buf[0] = '\0';
     else
-        buf[buf_len - 1] = '\0';
+        buf[written] = '\0';
 }
 
 #else /* POSIX */
@@ -579,6 +583,7 @@ void ttn_logf(const char *fmt, ...)
     time_t now = time(NULL);
     struct tm tmv;
     va_list ap;
+    FILE *out = g_log_file ? g_log_file : stdout;
 
     stamp[0] = '\0';
 #if defined(_WIN32)
@@ -594,10 +599,10 @@ void ttn_logf(const char *fmt, ...)
         strftime(stamp, sizeof(stamp), "%Y-%m-%d %H:%M:%S", &tmv);
 #endif
 
-    fprintf(stdout, "[%s] ", stamp);
+    fprintf(out, "[%s] ", stamp);
     va_start(ap, fmt);
-    vfprintf(stdout, fmt, ap);
+    vfprintf(out, fmt, ap);
     va_end(ap);
-    fputc('\n', stdout);
-    fflush(stdout);
+    fputc('\n', out);
+    fflush(out);
 }

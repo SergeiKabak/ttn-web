@@ -691,15 +691,22 @@ static void http_worker(void *arg)
 
 static void http_busy_reply(ttn_socket_t client)
 {
-    static const char busy[] =
-        "HTTP/1.1 503 Service Unavailable\r\n"
-        "Content-Type: text/plain; charset=utf-8\r\n"
-        "Content-Length: 50\r\n"
-        "Connection: close\r\n"
-        "Retry-After: 2\r\n"
-        "\r\n"
+    static const char busy_body[] =
         "Сервер занят, попробуйте ещё раз через пару секунд.\n";
-    ttn_sock_send_all(client, busy, sizeof(busy) - 1);
+    char head[256];
+    int n;
+
+    n = snprintf(head, sizeof(head),
+                 "HTTP/1.1 503 Service Unavailable\r\n"
+                 "Content-Type: text/plain; charset=utf-8\r\n"
+                 "Content-Length: %lu\r\n"
+                 "Connection: close\r\n"
+                 "Retry-After: 2\r\n"
+                 "\r\n",
+                 (unsigned long)(sizeof(busy_body) - 1));
+    if (n > 0 && (size_t)n < sizeof(head))
+        ttn_sock_send_all(client, head, (size_t)n);
+    ttn_sock_send_all(client, busy_body, sizeof(busy_body) - 1);
 }
 
 int ttn_http_run(ttn_http_server_t *srv)

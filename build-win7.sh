@@ -111,7 +111,11 @@ eval "$CC" $CFLAGS $STATIC_FLAGS -o "$OUT_DIR/ttn_add_field.exe" \
     $LDFLAGS || die "сборка ttn_add_field.exe не удалась"
 
 cp settings.example.ini "$OUT_DIR/settings.example.ini"
-[ -f settings.ini ] && cp settings.ini "$OUT_DIR/settings.ini"
+if [ -f settings.ini ]; then
+    cp settings.ini "$OUT_DIR/settings.ini"
+else
+    cp settings.example.ini "$OUT_DIR/settings.ini"
+fi
 
 if [ "$MUPDF_SHARED" = "1" ]; then
     for dll in libmupdf.dll mupdf.dll; do
@@ -277,9 +281,19 @@ echo Готово. Служба удалена и больше не запуск
 pause
 BAT
 
+# Скрипты запуска/автозагрузки из packaging/ (перекрывают старые варианты).
+if [ -d packaging ]; then
+    for f in start-ttn-web.bat stop-ttn-web.bat run-console.bat \
+             install-autostart.bat remove-autostart.bat ttn_web_launcher.vbs; do
+        [ -f "packaging/$f" ] && cp "packaging/$f" "$OUT_DIR/$f"
+    done
+fi
+[ -f "ИНСТРУКЦИЯ.txt" ] && cp "ИНСТРУКЦИЯ.txt" "$OUT_DIR/ИНСТРУКЦИЯ.txt"
+
 for f in start-ttn-web.bat stop-ttn-web.bat run-console.bat \
+         install-autostart.bat remove-autostart.bat \
          install-service.bat uninstall-service.bat; do
-    crlf "$OUT_DIR/$f"
+    [ -f "$OUT_DIR/$f" ] && crlf "$OUT_DIR/$f"
 done
 
 # --- 4. Проверки совместимости с Windows 7 ---------------------------------

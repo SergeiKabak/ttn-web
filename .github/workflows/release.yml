@@ -195,6 +195,7 @@ jobs:
           mkdir -p "dist/$NAME"
           strip --strip-unneeded ttn_web ttn_add_field
           cp ttn_web ttn_add_field settings.example.ini README.md LICENSE "dist/$NAME/"
+          [ -f ИНСТРУКЦИЯ.txt ] && cp ИНСТРУКЦИЯ.txt "dist/$NAME/"
           ls -lh "dist/$NAME"
           cd dist
           tar czf "$NAME.tar.gz" "$NAME"
@@ -277,6 +278,7 @@ jobs:
           mkdir -p "dist/$NAME"
           strip -x ttn_web ttn_add_field
           cp ttn_web ttn_add_field settings.example.ini README.md LICENSE "dist/$NAME/"
+          [ -f ИНСТРУКЦИЯ.txt ] && cp ИНСТРУКЦИЯ.txt "dist/$NAME/"
 
           # Никаких внешних зависимостей: MuPDF слинкован статически.
           echo "зависимости ttn_web:"
@@ -397,9 +399,11 @@ jobs:
 
             ### Windows 7 / 10 / 11 (x64)
 
-            1. Скачать `ttn-web-${{ steps.v.outputs.version }}-windows-x64.zip` и распаковать.
+            1. Скачать `ttn-web-${{ steps.v.outputs.version }}-windows-x64.zip` и распаковать папку целиком.
             2. Запустить `start-ttn-web.bat` (или `ttn_web.exe --port 8080`).
             3. Открыть <http://127.0.0.1:8080/>.
+
+            Пошаговая инструкция на одном листе — файл `ИНСТРУКЦИЯ.txt` в архиве.
 
             Бинарник собран с CRT = `msvcrt.dll`, импорты проверены на отсутствие
             API новее Windows 7.
@@ -410,13 +414,16 @@ jobs:
             |---|---|
             | `start-ttn-web.bat` | запуск **в фоне, без окна консоли** + открыть браузер |
             | `stop-ttn-web.bat` | остановить фоновый сервер или службу |
+            | `install-autostart.bat` | автозагрузка при входе в Windows (без прав администратора) |
+            | `remove-autostart.bat` | отключить автозагрузку |
             | `install-service.bat` | **служба Windows с автозапуском** (от администратора) |
             | `uninstall-service.bat` | убрать службу |
             | `run-console.bat` | запуск с окном консоли (для отладки) |
 
-            Автозапуск: `install-service.bat` создаёт службу `ttn-web` с типом
-            запуска «Автоматически» — сервер поднимается при загрузке Windows,
-            даже если никто не вошёл в систему, и перезапускается при падении.
+            Автозапуск: `install-autostart.bat` добавляет скрытый запуск в
+            автозагрузку текущего пользователя (реестр HKCU Run). Если нужна
+            служба с запуском до входа в Windows — используйте
+            `install-service.bat` (от администратора).
             Брандмауэр, логи и сборка MuPDF — в `WINDOWS7.md` внутри архива.
 
             Фоновые режимы на Linux/macOS:

@@ -22,6 +22,9 @@ Node и прочих рантаймов.
 
 Не нужно ничего компилировать — берите **[последний релиз](https://github.com/SergeiKabak/ttn-web/releases)**:
 
+Краткая пошаговая инструкция для запуска на другом компьютере —
+[ИНСТРУКЦИЯ.txt](ИНСТРУКЦИЯ.txt) (входит в Windows-архив релиза).
+
 | Платформа | Файл |
 |-----------|------|
 | Windows 7/10/11 x64 | `ttn-web-<ver>-windows-x64.zip` (~9 МБ) → `start-ttn-web.bat` |
@@ -251,6 +254,12 @@ docker run --rm -p 8080:8080 -v "$(pwd)/settings.ini:/app/settings.ini:ro" \
 - `libz`, `libjpeg`, `libcrypto` — зависимости MuPDF.
 
 ## CI/CD
+
+Релиз создаётся автоматически по тегу `vX.Y.Z`:
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0
+```
 
 GitHub Actions (`.github/workflows/`):
 
