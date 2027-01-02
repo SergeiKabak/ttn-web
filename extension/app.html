@@ -126,6 +126,10 @@
     outline-offset: 1px;
     border-color: var(--accent);
   }
+  input[type=text]::placeholder {
+    color: var(--muted);
+    opacity: .75;
+  }
   #run {
     margin-top: 6px;
     border: 0;
@@ -211,23 +215,23 @@
     <h2>2. Значения полей</h2>
     <div class="row">
       <label for="car">Автомобиль</label>
-      <input type="text" id="car" maxlength="40" value="BMW X5 А123БС">
+      <input type="text" id="car" maxlength="40" value="" placeholder="Например: BMW X5 А123БС">
     </div>
     <div class="row">
       <label for="driver">Водитель</label>
-      <input type="text" id="driver" maxlength="40" value="Иванов Иван Иванович">
+      <input type="text" id="driver" maxlength="40" value="" placeholder="Например: Иванов Иван Иванович">
     </div>
     <div class="row">
       <label for="released_by">Отпуск разрешил</label>
-      <input type="text" id="released_by" maxlength="40" value="ИП Кабак Сергей Анатольевич">
+      <input type="text" id="released_by" maxlength="40" value="" placeholder="Например: ИП Кабак Сергей Анатольевич">
     </div>
     <div class="row">
       <label for="handed_by">Сдал грузоотправитель</label>
-      <input type="text" id="handed_by" maxlength="40" value="ИП Кабак Сергей Анатольевич">
+      <input type="text" id="handed_by" maxlength="40" value="" placeholder="Например: ИП Кабак Сергей Анатольевич">
     </div>
     <div class="row">
       <label for="accepted_by">Товар к перевозке принял</label>
-      <input type="text" id="accepted_by" maxlength="40" value="">
+      <input type="text" id="accepted_by" maxlength="40" value="" placeholder="Например: Петров Пётр Петрович">
     </div>
   </section>
 
