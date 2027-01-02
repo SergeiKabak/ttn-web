@@ -100,17 +100,13 @@ function checkForUpdates(force = false) {
   if (!(globalThis.chrome && chrome.runtime && chrome.runtime.sendMessage))
     return;
   chrome.runtime.sendMessage({ type: 'ttn-check-update', force }, response => {
-    if (chrome.runtime.lastError) {
-      console.warn('Проверка обновлений:', chrome.runtime.lastError.message);
+    if (chrome.runtime.lastError)
       return;
-    }
     const info = response;
     if (info && info.updateAvailable && info.version) {
       pendingUpdate = info;
       updateVersion.textContent = 'v' + info.version;
       updateBanner.classList.remove('hidden');
-    } else if (info && info.error) {
-      console.warn('Проверка обновлений:', info.error);
     }
   });
 }

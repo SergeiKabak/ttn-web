@@ -29,7 +29,7 @@ jobs:
       - name: Проверка manifest и синтаксиса JS
         run: |
           set -e
-          node -e "const m=JSON.parse(require('fs').readFileSync('extension/manifest.json','utf8')); if(m.manifest_version!==3) throw new Error('manifest_version != 3'); console.log('manifest OK, version', m.version);"
+          node -e "const m=JSON.parse(require('fs').readFileSync('extension/manifest.json','utf8')); if(m.manifest_version!==3) throw new Error('manifest_version != 3'); if((m.host_permissions||[]).some(x=>x.includes('api.github.com'))) throw new Error('не используем api.github.com (лимит 60/час)'); console.log('manifest OK, version', m.version);"
           for f in extension/app.js extension/background.js extension/ttn-pdf.js extension/update-core.js extension/updater.js; do
             node --check "$f"
           done

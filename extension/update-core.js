@@ -2,14 +2,15 @@
  * Проверка обновлений расширения через GitHub Releases.
  * Используется и в service worker (background.js), и в app.js.
  *
- * Основной источник — обычная страница /releases/latest (редирект на тег):
- * у неё нет лимита 60 запросов/час, который есть у GitHub API.
- * API используется только как запасной вариант.
+ * Специально не используем api.github.com: у анонимного API лимит
+ * 60 запросов/час на IP (при превышении — 403). Вместо этого читаем
+ * обычную страницу /releases/latest (редирект на тег), а в качестве
+ * запасного варианта — Atom-ленту релизов.
  */
 
 const REPO = 'SergeiKabak/ttn-web';
 const RELEASES_LATEST = `https://github.com/${REPO}/releases/latest`;
-const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
+const RELEASES_ATOM = `https://github.com/${REPO}/releases.atom`;
 
 export const EXTENSION_ZIP_RE = /^ttn-web-(.+)-extension-chrome\.zip$/;
 
@@ -62,45 +63,27 @@ async function fetchViaLatestPage() {
   return releaseInfoFromTag(decodeURIComponent(m[1]));
 }
 
-async function fetchViaApi() {
-  const resp = await fetch(RELEASES_API, {
-    cache: 'no-store',
-    headers: { Accept: 'application/vnd.github+json' },
-  });
+async function fetchViaAtom() {
+  const resp = await fetch(RELEASES_ATOM, { cache: 'no-store' });
   if (!resp.ok)
-    throw new Error(`GitHub API вернул ${resp.status}`);
-
-  const rel = await resp.json();
-  if (!rel || rel.draft || rel.prerelease)
-    throw new Error('Не найден опубликованный релиз');
-
-  const assets = rel.assets || [];
-  const asset = assets.find(a => EXTENSION_ZIP_RE.test(a.name));
-  if (!asset)
-    throw new Error('В последнем релизе нет архива расширения Chrome');
-
-  const tag = rel.tag_name || '';
-  const version = normalizeVersion(tag) ||
-    normalizeVersion((asset.name.match(EXTENSION_ZIP_RE) || [])[1]);
-  if (!version)
-    throw new Error('Не удалось определить версию расширения');
-
-  const sums = assets.find(a => a.name === 'SHA256SUMS.txt');
-  return {
-    version,
-    tag,
-    releaseUrl: rel.html_url,
-    publishedAt: rel.published_at,
-    assetName: asset.name,
-    assetUrl: asset.browser_download_url,
-    checksumUrl: sums ? sums.browser_download_url : null,
-  };
+    throw new Error(`GitHub вернул ${resp.status}`);
+  const text = await resp.text();
+  const entry = text.match(/<entry>([\s\S]*?)<\/entry>/);
+  const chunk = entry ? entry[1] : text;
+  const m = chunk.match(/\/releases\/tag\/([^"<\s]+)/);
+  if (!m)
+    throw new Error('Не удалось найти последний релиз в Atom-ленте');
+  return releaseInfoFromTag(decodeURIComponent(m[1]));
 }
 
 export async function fetchLatestExtensionRelease() {
   try {
     return await fetchViaLatestPage();
-  } catch (e) {
-    return await fetchViaApi();
+  } catch (firstErr) {
+    try {
+      return await fetchViaAtom();
+    } catch (secondErr) {
+      throw new Error('Не удалось проверить обновления на GitHub');
+    }
   }
 }
