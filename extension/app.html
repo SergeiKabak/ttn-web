@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТТН — заполнение PDF (WebAssembly)</title>
+<link rel="icon" type="image/png" href="icons/icon32.png">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #eef1f5;
+    color: #1d2733;
+    font: 15px/1.45 "Segoe UI", Tahoma, Arial, sans-serif;
+  }
+  .wrap {
+    max-width: 720px;
+    margin: 24px auto 40px;
+    padding: 24px 28px 22px;
+    background: #fff;
+    border: 1px solid #d5dce5;
+    border-radius: 6px;
+  }
+  h1 { margin: 0 0 6px; font-size: 22px; }
+  h2 {
+    margin: 22px 0 10px;
+    font-size: 15px;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: #5a6b80;
+  }
+  .lead { margin: 0 0 14px; color: #4a5868; }
+  section { border-top: 1px solid #e6ebf1; }
+  .row { margin: 0 0 10px; }
+  .row label {
+    display: block;
+    margin-bottom: 3px;
+    font-size: 13px;
+    color: #4a5868;
+  }
+  input[type=text], input[type=file], button {
+    width: 100%;
+    padding: 7px 9px;
+    font: inherit;
+  }
+  input[type=text], input[type=file] {
+    border: 1px solid #c7d1de;
+    border-radius: 4px;
+    background: #fff;
+  }
+  button {
+    margin-top: 6px;
+    border: 0;
+    border-radius: 4px;
+    background: #2f6fb2;
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:disabled { background: #9db4cc; cursor: default; }
+  .status { margin-top: 12px; padding: 9px 11px; border-radius: 4px; font-size: 14px; }
+  .status.info { background: #eef5fc; border: 1px solid #c9dcf0; color: #274b70; }
+  .status.ok { background: #edf7ee; border: 1px solid #c2dfc5; color: #25632b; }
+  .status.err { background: #fdeeee; border: 1px solid #efc6c6; color: #8a2626; }
+  .links { margin-top: 12px; }
+  .links a {
+    display: inline-block;
+    margin: 0 14px 6px 0;
+    color: #2f6fb2;
+    font-weight: 600;
+  }
+  .hint { color: #6b7a8c; font-size: 13px; margin-top: 8px; }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ТТН — заполнение PDF</h1>
+  <p class="lead">Локально в браузере (MuPDF WebAssembly): добавляет 5 полей AcroForm
+     в первую страницу PDF ТТН и заполняет их. Файл никуда не отправляется.</p>
+
+  <section>
+    <h2>1. PDF-документ ТТН</h2>
+    <div class="row">
+      <label for="file">Выберите PDF</label>
+      <input type="file" id="file" accept="application/pdf,.pdf">
+    </div>
+  </section>
+
+  <section>
+    <h2>2. Значения полей</h2>
+    <div class="row">
+      <label for="car">Автомобиль</label>
+      <input type="text" id="car" maxlength="40" value="BMW X5 А123БС">
+    </div>
+    <div class="row">
+      <label for="driver">Водитель</label>
+      <input type="text" id="driver" maxlength="40" value="Иванов Иван Иванович">
+    </div>
+    <div class="row">
+      <label for="released_by">Отпуск разрешил</label>
+      <input type="text" id="released_by" maxlength="40" value="ИП Кабак Сергей Анатольевич">
+    </div>
+    <div class="row">
+      <label for="handed_by">Сдал грузоотправитель</label>
+      <input type="text" id="handed_by" maxlength="40" value="ИП Кабак Сергей Анатольевич">
+    </div>
+    <div class="row">
+      <label for="accepted_by">Товар к перевозке принял</label>
+      <input type="text" id="accepted_by" maxlength="40" value="">
+    </div>
+  </section>
+
+  <section>
+    <h2>3. Результат</h2>
+    <button id="run" disabled>Заполнить PDF</button>
+    <div id="status" class="status info">Ожидание: выберите PDF-файл.</div>
+    <div id="links" class="links hidden">
+      <a id="download" href="#" download>Скачать заполненный PDF</a>
+      <a id="open" href="#" target="_blank" rel="noopener">Открыть в новой вкладке</a>
+    </div>
+    <p class="hint">Поля создаются с координатами и параметрами из <code>ttn_pdf.c</code>
+       (шрифт Helvetica 6 pt, NeedAppearances=true).</p>
+  </section>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

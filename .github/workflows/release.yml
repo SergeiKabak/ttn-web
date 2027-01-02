@@ -4,6 +4,7 @@ name: Release
 #   ttn-web-<ver>-windows-x64.zip      — Win7 x64 (exe + bat + ini), CRT = msvcrt.dll
 #   ttn-web-<ver>-linux-x86_64.tar.gz  — MuPDF слинкован статически
 #   ttn-web-<ver>-macos-<arch>.tar.gz  — статическая линковка (macOS 11+)
+#   ttn-web-<ver>-extension-chrome.zip  — расширение Chrome (MuPDF WebAssembly)
 #   SHA256SUMS.txt
 # Плюс образ в GHCR: ghcr.io/<owner>/ttn-web:<ver> и :latest
 #
@@ -301,6 +302,61 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
+  extension:
+    name: Расширение Chrome (WebAssembly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Версия
+        id: v
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          else
+            VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "версия: $VERSION"
+
+      - name: Проверка WASM-ядра
+        run: |
+          set -e
+          test -s extension/vendor/mupdf-wasm.wasm
+          test -s extension/vendor/mupdf-wasm.js
+          test -s extension/vendor/mupdf.js
+          node tests/test_wasm.mjs tests/fixtures/ttn.pdf /tmp/ttn_wasm_out.pdf
+
+      - name: Упаковка расширения
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq zip >/dev/null
+          VER="${{ steps.v.outputs.version }}"
+          NAME="ttn-web-$VER-extension-chrome"
+          mkdir -p "dist/$NAME"
+          cp extension/manifest.json extension/background.js \
+             extension/app.html extension/app.js extension/ttn-pdf.js \
+             "dist/$NAME/"
+          cp extension/README.md "dist/$NAME/README.md"
+          cp LICENSE "dist/$NAME/LICENSE"
+          cp -r extension/icons "dist/$NAME/icons"
+          cp -r extension/vendor "dist/$NAME/vendor"
+          # Версия в manifest.json должна совпадать с тегом релиза.
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$VER\"/" "dist/$NAME/manifest.json"
+          grep -q "\"version\": \"$VER\"" "dist/$NAME/manifest.json"
+          cd dist
+          zip -9 -r "$NAME.zip" "$NAME"
+          rm -rf "$NAME"
+          ls -lh "$NAME.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-extension
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
   docker:
     name: Образ в GHCR
     runs-on: ubuntu-latest
@@ -354,7 +410,7 @@ jobs:
   release:
     name: Публикация релиза
     runs-on: ubuntu-latest
-    needs: [windows, linux, macos]
+    needs: [windows, linux, macos, extension]
     if: ${{ github.event_name == 'push' || inputs.dry_run != true }}
     permissions:
       contents: write
@@ -454,6 +510,17 @@ jobs:
 
             MuPDF слинкован статически: ничего доустанавливать не нужно,
             архив работает с macOS 11 и новее.
+
+            ### Расширение Chrome / Chromium (WebAssembly)
+
+            Заполнение ТТН прямо в браузере, без локального сервера:
+
+            1. Скачать `ttn-web-${{ steps.v.outputs.version }}-extension-chrome.zip` и распаковать папку.
+            2. Открыть `chrome://extensions/`, включить «Режим разработчика».
+            3. «Загрузить распакованное расширение» → выбрать распакованную папку
+               `ttn-web-${{ steps.v.outputs.version }}-extension-chrome`.
+            4. Нажать на иконку расширения, выбрать PDF ТТН, заполнить 5 полей и
+               скачать готовый PDF. Файл обрабатывается локально через MuPDF WebAssembly.
 
             ### Docker
 

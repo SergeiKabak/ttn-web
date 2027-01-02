@@ -1,0 +1,5 @@
+{
+  "name": "ttn-web-extension",
+  "private": true,
+  "type": "module"
+}

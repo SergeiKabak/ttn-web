@@ -17,6 +17,7 @@ Node и прочих рантаймов.
 |-----------|------------|
 | **`ttn_add_field`** | консольная утилита: `in.pdf out.pdf -c settings.ini` |
 | **`ttn_web`** | локальный веб-сервер для Windows 7 (и Linux/macOS): форма в браузере → готовый PDF. См. [WINDOWS7.md](WINDOWS7.md) |
+| **Расширение Chrome** | заполнение PDF ТТН прямо в браузере через MuPDF WebAssembly, без сервера: [extension/README.md](extension/README.md) |
 
 ## Готовые сборки
 
@@ -31,6 +32,7 @@ Node и прочих рантаймов.
 | Linux x86_64 | `ttn-web-<ver>-linux-x86_64.tar.gz` (MuPDF внутри) |
 | macOS 11+ (Intel/Apple Silicon) | `ttn-web-<ver>-macos-<arch>.tar.gz` (MuPDF внутри) |
 | Docker | `ghcr.io/sergeikabak/ttn-web:latest` |
+| Chrome / Chromium (расширение) | `ttn-web-<ver>-extension-chrome.zip` → распаковать и загрузить как распакованное расширение |
 
 ```bash
 docker run --rm -p 8080:8080 --entrypoint ttn_web \
