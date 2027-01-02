@@ -1,5 +1,5 @@
 /*
- * ttn-pdf.js — порт ядра ttn_pdf.c (C11 + MuPDF) на MuPDF.js (WebAssembly).
+ * ttn-pdf.js — ядро заполнения полей ТТН на MuPDF.js (WebAssembly).
  *
  * Добавляет 5 текстовых AcroForm-полей на первую страницу PDF и заполняет их.
  * Всё происходит в памяти браузера: входной Uint8Array -> выходной Uint8Array.

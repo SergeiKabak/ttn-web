@@ -1,9 +1,6 @@
-*.c linguist-language=C
-*.h linguist-language=C
-*.ini linguist-language=Ini
-*.md linguist-language=Markdown
-*.dockerignore linguist-language=Docker
-Dockerfile linguist-language=Dockerfile
-Makefile linguist-language=Makefile
+*.js text eol=lf
+*.json text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
 *.sh text eol=lf
-*.bat text eol=crlf
