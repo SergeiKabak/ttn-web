@@ -1,83 +1,170 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ТТН — заполнение PDF (WebAssembly)</title>
 <link rel="icon" type="image/png" href="icons/icon32.png">
 <style>
+  :root {
+    color-scheme: dark;
+    --bg: #0f141b;
+    --panel: #171e28;
+    --panel-2: #1c2532;
+    --border: #2a3646;
+    --border-strong: #3a4a5f;
+    --text: #e7edf5;
+    --muted: #9aa9bc;
+    --accent: #4f9be8;
+    --accent-hover: #69adf1;
+    --accent-text: #ffffff;
+    --section: #243041;
+    --info-bg: #14263a;
+    --info-bd: #2c4d70;
+    --info-fg: #b9d8f8;
+    --ok-bg: #132a1a;
+    --ok-bd: #2d5a38;
+    --ok-fg: #b9e6c3;
+    --err-bg: #331819;
+    --err-bd: #6b3033;
+    --err-fg: #f4c2c2;
+    --input-bg: #111821;
+    --shadow: 0 8px 28px rgba(0, 0, 0, .35);
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --bg: #eef1f5;
+    --panel: #ffffff;
+    --panel-2: #f5f8fc;
+    --border: #d5dce5;
+    --border-strong: #c7d1de;
+    --text: #1d2733;
+    --muted: #5a6b80;
+    --accent: #2f6fb2;
+    --accent-hover: #3d7fc3;
+    --accent-text: #ffffff;
+    --section: #e6ebf1;
+    --info-bg: #eef5fc;
+    --info-bd: #c9dcf0;
+    --info-fg: #274b70;
+    --ok-bg: #edf7ee;
+    --ok-bd: #c2dfc5;
+    --ok-fg: #25632b;
+    --err-bg: #fdeeee;
+    --err-bd: #efc6c6;
+    --err-fg: #8a2626;
+    --input-bg: #ffffff;
+    --shadow: none;
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    background: #eef1f5;
-    color: #1d2733;
+    background: var(--bg);
+    color: var(--text);
     font: 15px/1.45 "Segoe UI", Tahoma, Arial, sans-serif;
+    transition: background-color .18s ease, color .18s ease;
   }
   .wrap {
     max-width: 720px;
     margin: 24px auto 40px;
     padding: 24px 28px 22px;
-    background: #fff;
-    border: 1px solid #d5dce5;
-    border-radius: 6px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+  }
+  .head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    justify-content: space-between;
   }
   h1 { margin: 0 0 6px; font-size: 22px; }
+  .theme-toggle {
+    flex: 0 0 auto;
+    width: auto;
+    margin-top: 2px;
+    padding: 6px 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--panel-2);
+    color: var(--text);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .theme-toggle:hover { border-color: var(--accent); }
   h2 {
     margin: 22px 0 10px;
     font-size: 15px;
     text-transform: uppercase;
     letter-spacing: .04em;
-    color: #5a6b80;
+    color: var(--muted);
   }
-  .lead { margin: 0 0 14px; color: #4a5868; }
-  section { border-top: 1px solid #e6ebf1; }
+  .lead { margin: 0 0 14px; color: var(--muted); }
+  section { border-top: 1px solid var(--section); }
   .row { margin: 0 0 10px; }
   .row label {
     display: block;
     margin-bottom: 3px;
     font-size: 13px;
-    color: #4a5868;
+    color: var(--muted);
   }
-  input[type=text], input[type=file], button {
+  input[type=text], input[type=file], #run {
     width: 100%;
     padding: 7px 9px;
     font: inherit;
   }
   input[type=text], input[type=file] {
-    border: 1px solid #c7d1de;
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
-    background: #fff;
+    background: var(--input-bg);
+    color: var(--text);
   }
-  button {
+  input[type=text]:focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+    border-color: var(--accent);
+  }
+  #run {
     margin-top: 6px;
     border: 0;
     border-radius: 4px;
-    background: #2f6fb2;
-    color: #fff;
+    background: var(--accent);
+    color: var(--accent-text);
     font-weight: 600;
     cursor: pointer;
   }
-  button:disabled { background: #9db4cc; cursor: default; }
+  #run:hover:not(:disabled) { background: var(--accent-hover); }
+  #run:disabled { opacity: .55; cursor: default; }
   .status { margin-top: 12px; padding: 9px 11px; border-radius: 4px; font-size: 14px; }
-  .status.info { background: #eef5fc; border: 1px solid #c9dcf0; color: #274b70; }
-  .status.ok { background: #edf7ee; border: 1px solid #c2dfc5; color: #25632b; }
-  .status.err { background: #fdeeee; border: 1px solid #efc6c6; color: #8a2626; }
-  .links { margin-top: 12px; }
-  .links a {
-    display: inline-block;
-    margin: 0 14px 6px 0;
-    color: #2f6fb2;
-    font-weight: 600;
+  .status.info { background: var(--info-bg); border: 1px solid var(--info-bd); color: var(--info-fg); }
+  .status.ok { background: var(--ok-bg); border: 1px solid var(--ok-bd); color: var(--ok-fg); }
+  .status.err { background: var(--err-bg); border: 1px solid var(--err-bd); color: var(--err-fg); }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  code {
+    padding: 1px 4px;
+    border-radius: 3px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    font-size: 12px;
   }
-  .hint { color: #6b7a8c; font-size: 13px; margin-top: 8px; }
-  .hidden { display: none !important; }
+  @media (max-width: 600px) {
+    .wrap { margin: 10px; padding: 18px 16px; }
+    .head { flex-direction: column; }
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <h1>ТТН — заполнение PDF</h1>
-  <p class="lead">Локально в браузере (MuPDF WebAssembly): добавляет 5 полей AcroForm
-     в первую страницу PDF ТТН и заполняет их. Файл никуда не отправляется.</p>
+  <div class="head">
+    <div>
+      <h1>ТТН — заполнение PDF</h1>
+      <p class="lead">Локально в браузере (MuPDF WebAssembly): добавляет 5 полей AcroForm
+         в первую страницу PDF ТТН и заполняет их. Файл никуда не отправляется.</p>
+    </div>
+    <button id="theme-toggle" class="theme-toggle" type="button" title="Переключить тему">Светлая тема</button>
+  </div>
 
   <section>
     <h2>1. PDF-документ ТТН</h2>
@@ -113,14 +200,11 @@
 
   <section>
     <h2>3. Результат</h2>
-    <button id="run" disabled>Заполнить PDF</button>
+    <button id="run" disabled>Заполнить и открыть PDF</button>
     <div id="status" class="status info">Ожидание: выберите PDF-файл.</div>
-    <div id="links" class="links hidden">
-      <a id="download" href="#" download>Скачать заполненный PDF</a>
-      <a id="open" href="#" target="_blank" rel="noopener">Открыть в новой вкладке</a>
-    </div>
     <p class="hint">Поля создаются с координатами и параметрами из <code>ttn_pdf.c</code>
-       (шрифт Helvetica 6 pt, NeedAppearances=true).</p>
+       (шрифт Helvetica 6 pt, NeedAppearances=true). Готовый PDF открывается
+       в новой вкладке и остаётся в памяти браузера — на диск не сохраняется.</p>
   </section>
 </div>
 <script type="module" src="app.js"></script>
