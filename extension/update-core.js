@@ -1,10 +1,15 @@
 /*
  * Проверка обновлений расширения через GitHub Releases.
  * Используется и в service worker (background.js), и в app.js.
+ *
+ * Основной источник — обычная страница /releases/latest (редирект на тег):
+ * у неё нет лимита 60 запросов/час, который есть у GitHub API.
+ * API используется только как запасной вариант.
  */
 
-export const RELEASES_API =
-  'https://api.github.com/repos/SergeiKabak/ttn-web/releases/latest';
+const REPO = 'SergeiKabak/ttn-web';
+const RELEASES_LATEST = `https://github.com/${REPO}/releases/latest`;
+const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 
 export const EXTENSION_ZIP_RE = /^ttn-web-(.+)-extension-chrome\.zip$/;
 
@@ -25,7 +30,39 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-export async function fetchLatestExtensionRelease() {
+function releaseInfoFromTag(tag) {
+  const version = normalizeVersion(tag);
+  if (!version)
+    throw new Error('Не удалось определить версию расширения');
+  const base = `https://github.com/${REPO}/releases/download/${encodeURIComponent(tag)}/`;
+  const assetName = `ttn-web-${version}-extension-chrome.zip`;
+  return {
+    version,
+    tag,
+    releaseUrl: `https://github.com/${REPO}/releases/tag/${encodeURIComponent(tag)}`,
+    publishedAt: null,
+    assetName,
+    assetUrl: base + assetName,
+    checksumUrl: base + 'SHA256SUMS.txt',
+  };
+}
+
+async function fetchViaLatestPage() {
+  const resp = await fetch(RELEASES_LATEST, {
+    cache: 'no-store',
+    redirect: 'follow',
+  });
+  if (!resp.ok)
+    throw new Error(`GitHub вернул ${resp.status}`);
+
+  const finalUrl = resp.url || '';
+  const m = finalUrl.match(/\/releases\/tag\/([^/?#]+)/);
+  if (!m)
+    throw new Error('Не удалось определить тег последнего релиза');
+  return releaseInfoFromTag(decodeURIComponent(m[1]));
+}
+
+async function fetchViaApi() {
   const resp = await fetch(RELEASES_API, {
     cache: 'no-store',
     headers: { Accept: 'application/vnd.github+json' },
@@ -42,7 +79,8 @@ export async function fetchLatestExtensionRelease() {
   if (!asset)
     throw new Error('В последнем релизе нет архива расширения Chrome');
 
-  const version = normalizeVersion(rel.tag_name) ||
+  const tag = rel.tag_name || '';
+  const version = normalizeVersion(tag) ||
     normalizeVersion((asset.name.match(EXTENSION_ZIP_RE) || [])[1]);
   if (!version)
     throw new Error('Не удалось определить версию расширения');
@@ -50,11 +88,19 @@ export async function fetchLatestExtensionRelease() {
   const sums = assets.find(a => a.name === 'SHA256SUMS.txt');
   return {
     version,
-    tag: rel.tag_name,
+    tag,
     releaseUrl: rel.html_url,
     publishedAt: rel.published_at,
     assetName: asset.name,
     assetUrl: asset.browser_download_url,
     checksumUrl: sums ? sums.browser_download_url : null,
   };
+}
+
+export async function fetchLatestExtensionRelease() {
+  try {
+    return await fetchViaLatestPage();
+  } catch (e) {
+    return await fetchViaApi();
+  }
 }
