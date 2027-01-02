@@ -337,6 +337,7 @@ jobs:
           mkdir -p "dist/$NAME"
           cp extension/manifest.json extension/background.js \
              extension/app.html extension/app.js extension/ttn-pdf.js \
+             extension/update-core.js extension/updater.js \
              "dist/$NAME/"
           cp extension/README.md "dist/$NAME/README.md"
           cp LICENSE "dist/$NAME/LICENSE"

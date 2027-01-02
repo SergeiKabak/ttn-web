@@ -1,11 +1,18 @@
 import { fillTtnPdf, TTN_FIELDS } from './ttn-pdf.js';
+import { applyExtensionUpdate } from './updater.js';
 
 const fileInput = document.getElementById('file');
 const runButton = document.getElementById('run');
 const statusBox = document.getElementById('status');
 const themeButton = document.getElementById('theme-toggle');
+const versionSpan = document.getElementById('version');
+const updateBanner = document.getElementById('update-banner');
+const updateVersion = document.getElementById('update-version');
+const updateButton = document.getElementById('update-btn');
+const updateStatus = document.getElementById('update-status');
 
 let lastUrl = null;
+let pendingUpdate = null;
 
 /* Тёмная тема по умолчанию; выбор пользователя запоминается. */
 const THEME_KEY = 'ttn-web-theme';
@@ -80,3 +87,51 @@ runButton.addEventListener('click', async () => {
     runButton.disabled = false;
   }
 });
+
+/* ------------------------------------------------------------------ */
+/* Автообновление расширения через GitHub Releases                     */
+/* ------------------------------------------------------------------ */
+
+if (globalThis.chrome && chrome.runtime && chrome.runtime.getManifest) {
+  versionSpan.textContent = chrome.runtime.getManifest().version;
+}
+
+function checkForUpdates(force = false) {
+  if (!(globalThis.chrome && chrome.runtime && chrome.runtime.sendMessage))
+    return;
+  chrome.runtime.sendMessage({ type: 'ttn-check-update', force }, response => {
+    if (chrome.runtime.lastError) {
+      console.warn('Проверка обновлений:', chrome.runtime.lastError.message);
+      return;
+    }
+    const info = response;
+    if (info && info.updateAvailable && info.version) {
+      pendingUpdate = info;
+      updateVersion.textContent = 'v' + info.version;
+      updateBanner.classList.remove('hidden');
+    } else if (info && info.error) {
+      console.warn('Проверка обновлений:', info.error);
+    }
+  });
+}
+
+updateButton.addEventListener('click', async () => {
+  if (!pendingUpdate)
+    return;
+  updateButton.disabled = true;
+  const progress = text => { updateStatus.textContent = text; };
+  try {
+    progress('Подготовка обновления…');
+    const result = await applyExtensionUpdate(pendingUpdate, progress);
+    progress(`Файлы обновлены до v${result.version}. Перезагрузка расширения…`);
+    setTimeout(() => {
+      chrome.runtime.reload();
+    }, 900);
+  } catch (err) {
+    console.error(err);
+    progress('Ошибка обновления: ' + (err && err.message ? err.message : String(err)));
+    updateButton.disabled = false;
+  }
+});
+
+checkForUpdates(false);

@@ -142,6 +142,33 @@
   .status.ok { background: var(--ok-bg); border: 1px solid var(--ok-bd); color: var(--ok-fg); }
   .status.err { background: var(--err-bg); border: 1px solid var(--err-bd); color: var(--err-fg); }
   .hint { color: var(--muted); font-size: 13px; margin-top: 8px; }
+  .update-banner {
+    margin: 16px 0 0;
+    padding: 12px 14px;
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    background: var(--panel-2);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .update-banner.hidden { display: none; }
+  .update-btn {
+    width: auto;
+    padding: 7px 16px;
+    border: 0;
+    border-radius: 4px;
+    background: var(--accent);
+    color: var(--accent-text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .update-btn:hover:not(:disabled) { background: var(--accent-hover); }
+  .update-btn:disabled { opacity: .55; cursor: default; }
+  .update-status { grid-column: 1 / -1; color: var(--muted); font-size: 13px; }
+  .update-status:empty { display: none; }
   code {
     padding: 1px 4px;
     border-radius: 3px;
@@ -164,6 +191,12 @@
          в первую страницу PDF ТТН и заполняет их. Файл никуда не отправляется.</p>
     </div>
     <button id="theme-toggle" class="theme-toggle" type="button" title="Переключить тему">Светлая тема</button>
+  </div>
+
+  <div id="update-banner" class="update-banner hidden">
+    <div>Доступна новая версия <strong id="update-version"></strong></div>
+    <button id="update-btn" class="update-btn" type="button">Обновить</button>
+    <div id="update-status" class="update-status"></div>
   </div>
 
   <section>
@@ -204,7 +237,8 @@
     <div id="status" class="status info">Ожидание: выберите PDF-файл.</div>
     <p class="hint">Поля создаются с координатами и параметрами из <code>ttn_pdf.c</code>
        (шрифт Helvetica 6 pt, NeedAppearances=true). Готовый PDF открывается
-       в новой вкладке и остаётся в памяти браузера — на диск не сохраняется.</p>
+       в новой вкладке и остаётся в памяти браузера — на диск не сохраняется.
+       Версия расширения: <span id="version">—</span>.</p>
   </section>
 </div>
 <script type="module" src="app.js"></script>
