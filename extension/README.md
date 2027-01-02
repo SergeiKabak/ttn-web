@@ -48,9 +48,10 @@
 - `update-core.js` — проверка последнего релиза GitHub и сравнение версий;
 - `updater.js` — скачивание zip, проверка SHA-256, распаковка и запись файлов
   в папку распакованного расширения;
-- `vendor/` — MuPDF.js 1.28.6 (`mupdf.js`, `mupdf-wasm.js`, `mupdf-wasm.wasm`)
-  из npm-пакета `mupdf@1.28.6` (AGPL-3.0-or-later) и `fflate.js` 0.8.2
-  (MIT, распаковка zip).
+- `vendor/` — MuPDF 1.28.6 (`mupdf.js`, `mupdf-wasm.js`, `mupdf-wasm.wasm`),
+  AGPL-3.0-or-later. WASM собран из исходников с урезанным набором функций:
+  ~4,36 МБ вместо ~10,4 МБ из npm (подробности в `vendor/BUILD_WASM.md`).
+  Плюс `fflate.js` 0.8.2 (MIT, распаковка zip).
 
 ## Проверка без браузера
 
